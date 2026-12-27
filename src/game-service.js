@@ -1,6 +1,6 @@
 'use strict';
 
-const { randomBytes } = require('node:crypto');
+const { randomBytes, createHash } = require('node:crypto');
 const { colorForIndex, contrastText, initialFor } = require('./colors');
 const { DEFAULT_TITLE, DEFAULT_CELL_LABELS } = require('./defaults');
 const { AppError } = require('./errors');
@@ -35,6 +35,36 @@ function presentParticipant(row) {
   };
 }
 
+function hashToken(token) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function presentSnapshot(row, { includeState = false } = {}) {
+  const state = JSON.parse(row.state_json);
+  const participants = state.participants.map((participant) => ({
+    ...participant,
+    markCount: state.cells.reduce(
+      (total, cell) => total + cell.marks.filter((mark) => mark.id === participant.id).length,
+      0,
+    ),
+  }));
+  const snapshot = {
+    id: row.id,
+    title: row.title,
+    version: row.version,
+    createdAt: row.created_at,
+    participantCount: state.participants.length,
+    markedCellCount: state.cells.filter((cell) => cell.marks.length > 0).length,
+    totalMarkCount: participants.reduce((total, participant) => total + participant.markCount, 0),
+    participants,
+  };
+
+  if (includeState) {
+    snapshot.state = { ...state, status: 'archived', snapshotId: row.id };
+  }
+  return snapshot;
+}
+
 class GameService {
   constructor(db) {
     this.db = db;
@@ -42,10 +72,22 @@ class GameService {
 
   getGame() {
     return this.db.prepare(`
-      SELECT title, version, next_participant_number AS nextParticipantNumber, updated_at AS updatedAt
+      SELECT
+        title,
+        version,
+        next_participant_number AS nextParticipantNumber,
+        status,
+        current_snapshot_id AS currentSnapshotId,
+        updated_at AS updatedAt
       FROM game_state
       WHERE id = 1
     `).get();
+  }
+
+  assertActive() {
+    if (this.getGame().status !== 'active') {
+      throw new AppError(409, 'Cette partie est archivée en lecture seule.', 'game_archived');
+    }
   }
 
   touch() {
@@ -113,6 +155,8 @@ class GameService {
     return {
       title: game.title,
       version: game.version,
+      status: game.status,
+      snapshotId: game.currentSnapshotId,
       cells: this.listCells(),
       participants: this.listParticipants(),
     };
@@ -123,25 +167,79 @@ class GameService {
     return {
       title: game.title,
       version: game.version,
+      status: game.status,
+      snapshotId: game.currentSnapshotId,
       updatedAt: game.updatedAt,
       cells: this.listCells(),
       participants: this.listParticipants({ includeTokens: true }),
     };
   }
 
-  findParticipantByToken(token) {
+  resolveSnapshotParticipant(snapshotId, token) {
+    const access = this.db.prepare(`
+      SELECT participant_id
+      FROM snapshot_access
+      WHERE snapshot_id = ? AND token_hash = ?
+    `).get(snapshotId, hashToken(token));
+    if (!access) return null;
+
+    const snapshot = this.getSnapshot(snapshotId);
+    const participant = snapshot.state.participants.find((entry) => entry.id === access.participant_id);
+    if (!participant) return null;
+
+    return {
+      participant,
+      state: snapshot.state,
+      readOnly: true,
+      snapshotId,
+      snapshotCreatedAt: snapshot.createdAt,
+    };
+  }
+
+  resolveParticipant(token) {
     if (typeof token !== 'string' || token.length === 0 || token.length > 128) {
       return null;
     }
+
+    const game = this.getGame();
+    if (game.status === 'archived') {
+      return game.currentSnapshotId
+        ? this.resolveSnapshotParticipant(game.currentSnapshotId, token)
+        : null;
+    }
+
     const row = this.db.prepare(`
       SELECT id, participant_number, name, color, token
       FROM participants
       WHERE token = ?
     `).get(token);
-    return row ? presentParticipant(row) : null;
+    if (row) {
+      return {
+        participant: presentParticipant(row),
+        state: this.getPublicState(),
+        readOnly: false,
+        snapshotId: null,
+        snapshotCreatedAt: null,
+      };
+    }
+
+    const access = this.db.prepare(`
+      SELECT snapshot_id
+      FROM snapshot_access
+      WHERE token_hash = ?
+      ORDER BY snapshot_id DESC
+      LIMIT 1
+    `).get(hashToken(token));
+    return access ? this.resolveSnapshotParticipant(access.snapshot_id, token) : null;
+  }
+
+  findParticipantByToken(token) {
+    const context = this.resolveParticipant(token);
+    return context ? context.participant : null;
   }
 
   updateGrid(title, labels) {
+    this.assertActive();
     const normalizedTitle = normalizeText(title, 'Le titre', { maxLength: 80 });
     if (!Array.isArray(labels) || labels.length !== 25) {
       throw new AppError(400, 'La grille doit contenir exactement 25 libellés.', 'validation_error');
@@ -166,6 +264,7 @@ class GameService {
   }
 
   addParticipant(name = '') {
+    this.assertActive();
     const normalizedName = normalizeText(name, 'Le nom', { allowEmpty: true, maxLength: 40 });
 
     const add = this.db.transaction(() => {
@@ -199,6 +298,7 @@ class GameService {
   }
 
   removeParticipant(participantId) {
+    this.assertActive();
     assertId(participantId, 'Le participant');
     const remove = this.db.transaction(() => {
       const result = this.db.prepare('DELETE FROM participants WHERE id = ?').run(participantId);
@@ -211,6 +311,7 @@ class GameService {
   }
 
   setMark(participantId, cellId, marked) {
+    this.assertActive();
     assertId(participantId, 'Le participant');
     assertId(cellId, 'La case');
     if (typeof marked !== 'boolean') {
@@ -218,6 +319,7 @@ class GameService {
     }
 
     const set = this.db.transaction(() => {
+      this.assertActive();
       const participant = this.db.prepare('SELECT id FROM participants WHERE id = ?').get(participantId);
       if (!participant) {
         throw new AppError(404, 'Participant introuvable.', 'participant_not_found');
@@ -249,6 +351,7 @@ class GameService {
   }
 
   resetMarks() {
+    this.assertActive();
     const reset = this.db.transaction(() => {
       this.db.prepare('DELETE FROM marks').run();
       this.touch();
@@ -257,22 +360,108 @@ class GameService {
     return this.getGame().version;
   }
 
-  resetGame() {
-    const reset = this.db.transaction(() => {
-      this.db.prepare('DELETE FROM marks').run();
-      this.db.prepare('DELETE FROM participants').run();
-      this.db.prepare('DELETE FROM cells').run();
-      this.db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('cells', 'participants')").run();
+  finalizeGame() {
+    const finalize = this.db.transaction(() => {
+      this.assertActive();
+      this.touch();
 
-      const insert = this.db.prepare('INSERT INTO cells (position, label) VALUES (?, ?)');
-      DEFAULT_CELL_LABELS.forEach((label, index) => insert.run(index + 1, label));
+      const state = this.getPublicState();
+      state.status = 'archived';
+      delete state.snapshotId;
+      const participants = this.db.prepare(`
+        SELECT id, token FROM participants ORDER BY participant_number
+      `).all();
+      const result = this.db.prepare(`
+        INSERT INTO snapshots (title, version, state_json, created_at)
+        VALUES (?, ?, ?, ?)
+      `).run(
+        state.title,
+        state.version,
+        JSON.stringify(state),
+        new Date().toISOString(),
+      );
+      const snapshotId = Number(result.lastInsertRowid);
+      const insertAccess = this.db.prepare(`
+        INSERT INTO snapshot_access (snapshot_id, participant_id, token_hash)
+        VALUES (?, ?, ?)
+      `);
+      participants.forEach((participant) => {
+        insertAccess.run(snapshotId, participant.id, hashToken(participant.token));
+      });
+
       this.db.prepare(`
         UPDATE game_state
-        SET title = ?, next_participant_number = 1
+        SET status = 'archived', current_snapshot_id = ?
         WHERE id = 1
-      `).run(DEFAULT_TITLE);
-      this.touch();
+      `).run(snapshotId);
+      return snapshotId;
     });
+
+    return this.getSnapshot(finalize.immediate());
+  }
+
+  listSnapshots() {
+    return this.db.prepare(`
+      SELECT id, title, version, state_json, created_at
+      FROM snapshots
+      ORDER BY id DESC
+    `).all().map((row) => presentSnapshot(row));
+  }
+
+  getSnapshot(snapshotId) {
+    assertId(snapshotId, "L’archive");
+    const row = this.db.prepare(`
+      SELECT id, title, version, state_json, created_at
+      FROM snapshots
+      WHERE id = ?
+    `).get(snapshotId);
+    if (!row) {
+      throw new AppError(404, 'Archive introuvable.', 'snapshot_not_found');
+    }
+    return presentSnapshot(row, { includeState: true });
+  }
+
+  deleteSnapshot(snapshotId) {
+    assertId(snapshotId, "L’archive");
+    const remove = this.db.transaction(() => {
+      const snapshot = this.db.prepare('SELECT id FROM snapshots WHERE id = ?').get(snapshotId);
+      if (!snapshot) {
+        throw new AppError(404, 'Archive introuvable.', 'snapshot_not_found');
+      }
+
+      const deletedCurrent = this.getGame().currentSnapshotId === snapshotId;
+      if (deletedCurrent) {
+        this.resetCurrentGame();
+      }
+      this.db.prepare('DELETE FROM snapshots WHERE id = ?').run(snapshotId);
+      return deletedCurrent;
+    });
+    return remove.immediate();
+  }
+
+  // Internal helper: always called inside a transaction.
+  resetCurrentGame() {
+    this.db.prepare('DELETE FROM marks').run();
+    this.db.prepare('DELETE FROM participants').run();
+    this.db.prepare('DELETE FROM cells').run();
+    this.db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('cells', 'participants')").run();
+
+    const insert = this.db.prepare('INSERT INTO cells (position, label) VALUES (?, ?)');
+    DEFAULT_CELL_LABELS.forEach((label, index) => insert.run(index + 1, label));
+    this.db.prepare(`
+      UPDATE game_state
+      SET
+        title = ?,
+        next_participant_number = 1,
+        status = 'active',
+        current_snapshot_id = NULL
+      WHERE id = 1
+    `).run(DEFAULT_TITLE);
+    this.touch();
+  }
+
+  resetGame() {
+    const reset = this.db.transaction(() => this.resetCurrentGame());
     reset.immediate();
     return this.getPublicState();
   }

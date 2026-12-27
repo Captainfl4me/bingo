@@ -1106,3 +1106,248 @@ button.secondary.danger-button:hover {
     box-shadow: none;
   }
 }
+
+/* Archives et lecture seule */
+.text-link {
+  color: var(--primary);
+  font-size: 0.85rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.text-link:hover {
+  text-decoration: underline;
+}
+
+.archive-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 0 1.25rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid #c7d2fe;
+  border-radius: 0.85rem;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 0.88rem;
+}
+
+.archive-banner a {
+  color: inherit;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.archive-panel__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.archive-panel__actions form,
+.archive-panel__actions a {
+  margin: 0;
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: -0.5rem 0 1.25rem;
+  color: var(--muted-color);
+  font-size: 0.8rem;
+}
+
+.breadcrumb a {
+  color: var(--primary);
+}
+
+.snapshot-list {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.snapshot-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  background: #fbfcfe;
+  color: var(--ink);
+  text-decoration: none;
+  transition: transform 150ms ease, border-color 150ms ease, background 150ms ease;
+}
+
+.snapshot-card:hover {
+  transform: translateY(-1px);
+  border-color: #a5b4fc;
+  background: #f5f7ff;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.snapshot-card__number {
+  min-width: 2.5rem;
+  height: 2.5rem;
+  display: grid;
+  place-items: center;
+  padding: 0.4rem;
+  border-radius: 0.65rem;
+  background: #eef2ff;
+  color: var(--primary);
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.snapshot-card__content {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.snapshot-card__content strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snapshot-card__content small,
+.snapshot-card__stats {
+  color: var(--muted-color);
+  font-size: 0.75rem;
+}
+
+.snapshot-card__stats {
+  display: flex;
+  flex-direction: column;
+  text-align: right;
+}
+
+.snapshot-card__action {
+  color: var(--primary);
+  font-size: 0.8rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.snapshot-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.snapshot-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+  padding: 1.25rem;
+  border: 1px solid #e2e8f0;
+  box-shadow: none;
+}
+
+.snapshot-stat strong {
+  color: var(--navy);
+  font-size: 1.8rem;
+  line-height: 1.1;
+}
+
+.snapshot-stat span {
+  color: var(--muted-color);
+  font-size: 0.8rem;
+}
+
+.snapshot-cell__count {
+  min-width: 1.25rem;
+  height: 1.25rem;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: var(--primary);
+  font-size: 0.65rem;
+  font-weight: 800;
+}
+
+.bingo-cell--static {
+  cursor: default;
+}
+
+.bingo-cell--static:hover {
+  transform: none;
+  border-color: #dbe3ef;
+  background: #ffffff;
+  box-shadow: 0 3px 8px rgba(17, 28, 53, 0.04);
+}
+
+.bingo-cell--static.has-marks,
+.bingo-cell--static.has-marks:hover {
+  border-color: #a5b4fc;
+  background: #f8faff;
+}
+
+button:disabled,
+input:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.bingo-cell.is-readonly:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.bingo-cell.is-readonly:hover {
+  transform: none;
+}
+
+.snapshot-player-list .player-legend__item small {
+  margin-left: 0.25rem;
+  color: var(--muted-color);
+  text-transform: none;
+}
+
+@media (max-width: 700px) {
+  .archive-banner {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .snapshot-card {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.65rem;
+  }
+
+  .snapshot-card__stats {
+    grid-column: 2;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    text-align: left;
+  }
+
+  .snapshot-card__action {
+    grid-column: 2;
+  }
+
+  .snapshot-stats {
+    gap: 0.5rem;
+  }
+
+  .snapshot-stat {
+    padding: 0.85rem 0.5rem;
+  }
+
+  .snapshot-stat strong {
+    font-size: 1.45rem;
+  }
+}

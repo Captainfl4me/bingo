@@ -4,6 +4,7 @@ const express = require('express');
 const { safeTokenEqual } = require('../http');
 const { tokenRateLimit } = require('../rate-limit');
 const { AppError } = require('../errors');
+const { formatDate } = require('../presenters');
 
 const NOTICES = Object.freeze({
   'grid-updated': 'La grille a été mise à jour. Les cochages sont conservés.',
@@ -11,6 +12,9 @@ const NOTICES = Object.freeze({
   'participant-removed': 'Le participant et ses cochages ont été supprimés.',
   'marks-reset': 'Tous les cochages ont été réinitialisés.',
   'game-reset': 'La partie a été réinitialisée avec les textes d’exemple.',
+  'game-finalized': 'La partie est terminée et archivée en lecture seule.',
+  'snapshot-deleted': 'L’archive a été supprimée.',
+  'current-snapshot-deleted': 'L’archive a été supprimée et un nouveau bingo a été démarré.',
 });
 
 function getNotice(value) {
@@ -45,10 +49,36 @@ function createAdminRouter({ service, config }) {
       script: '/js/admin.js',
       state,
       participants,
+      snapshots: service.listSnapshots().slice(0, 5),
       basePath: basePath(req),
       notice: getNotice(req.query.notice),
+      formatDate,
     });
   }
+
+  router.get('/:token/snapshots', (req, res) => {
+    res.render('snapshots', {
+      title: 'Historique des bingos',
+      script: null,
+      basePath: basePath(req),
+      snapshots: service.listSnapshots(),
+      notice: getNotice(req.query.notice),
+      formatDate,
+    });
+  });
+
+  router.get('/:token/snapshots/:id', (req, res) => {
+    const snapshot = service.getSnapshot(Number(req.params.id));
+    res.render('snapshot', {
+      title: snapshot.title,
+      script: '/js/admin.js',
+      basePath: basePath(req),
+      snapshot,
+      currentArchive: service.getGame().currentSnapshotId === snapshot.id,
+      notice: getNotice(req.query.notice),
+      formatDate,
+    });
+  });
 
   router.get('/:token', (req, res) => renderAdmin(req, res));
 
@@ -65,6 +95,19 @@ function createAdminRouter({ service, config }) {
   router.post('/:token/participants/:id/delete', (req, res) => {
     service.removeParticipant(Number(req.params.id));
     res.redirect(303, `${basePath(req)}?notice=participant-removed`);
+  });
+
+  router.post('/:token/finalize', (req, res) => {
+    const snapshot = service.finalizeGame();
+    res.redirect(303, `${basePath(req)}/snapshots/${snapshot.id}?notice=game-finalized`);
+  });
+
+  router.post('/:token/snapshots/:id/delete', (req, res) => {
+    const deletedCurrent = service.deleteSnapshot(Number(req.params.id));
+    if (deletedCurrent) {
+      return res.redirect(303, `${basePath(req)}?notice=current-snapshot-deleted`);
+    }
+    return res.redirect(303, `${basePath(req)}/snapshots?notice=snapshot-deleted`);
   });
 
   router.post('/:token/reset-marks', (req, res) => {

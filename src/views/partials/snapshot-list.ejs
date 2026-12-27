@@ -1,0 +1,20 @@
+<% if (snapshots.length === 0) { %>
+  <p class="empty-state"><%= emptyMessage %></p>
+<% } else { %>
+  <div class="snapshot-list">
+    <% snapshots.forEach((snapshot) => { %>
+      <a class="snapshot-card" href="<%= basePath %>/snapshots/<%= snapshot.id %>">
+        <span class="snapshot-card__number" aria-hidden="true">#<%= snapshot.id %></span>
+        <span class="snapshot-card__content">
+          <strong><%= snapshot.title %></strong>
+          <small><%= formatDate(snapshot.createdAt) %> · Version <%= snapshot.version %></small>
+        </span>
+        <span class="snapshot-card__stats">
+          <span><%= snapshot.participantCount %> participants</span>
+          <span><%= snapshot.markedCellCount %> cases cochées</span>
+        </span>
+        <span class="snapshot-card__action">Revoir →</span>
+      </a>
+    <% }) %>
+  </div>
+<% } %>

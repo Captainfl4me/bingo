@@ -10,6 +10,7 @@ Bingo partagé est une application Node.js monolithique, rendue côté serveur, 
 - JavaScript vanilla uniquement ; pas de framework frontend ni étape de build.
 - Docker expose le port 3000 et persiste `/data/bingo.db` dans un volume.
 - `.github/workflows/ci.yml` lance les tests sur `main` et les PR, puis publie sur GHCR après leur succès lors d’un push sur `main`.
+- Les parties terminées sont conservées dans `snapshots` ; les liens archivés sont résolus via des hashes dans `snapshot_access`.
 
 ## Commandes
 
@@ -33,6 +34,9 @@ Dans un environnement sans Node local, les mêmes commandes peuvent être exécu
 6. **Modification de la grille** : conserver les identifiants de cases par position afin de préserver les cochages lors d’un changement de libellé.
 7. **Style** : conserver des libellés français, des formulaires POST avec repli sans JavaScript, des cibles tactiles et un affichage 5 colonnes sur mobile.
 8. **Tests** : utiliser des répertoires temporaires, jamais `data/` ou une base de production. Couvrir les régressions métier et HTTP lors de chaque changement de comportement.
+9. **Archives** : `finalizeGame()` copie l’état dans une transaction et passe la partie en `archived`. Ne jamais stocker de jeton en clair dans `state_json` ; utiliser uniquement les hashes de `snapshot_access`. Toute modification d’une partie archivée doit être refusée avec `game_archived`.
+10. **Nouveau bingo et suppression** : `resetGame()` préserve les archives et les anciens liens doivent rester en lecture seule. Supprimer une ancienne archive ne touche pas la partie active ; supprimer l’archive courante démarre un nouveau bingo et révoque ses liens.
+11. **Migrations** : rester additif pour les bases existantes et conserver un test de migration avec données réelles.
 
 ## Sécurité et exploitation
 

@@ -21,10 +21,10 @@
     status.classList.toggle('is-error', isError);
   }
 
-  function stop(message) {
+  function stop(message, isError = true) {
     if (stopped) return;
     stopped = true;
-    setStatus(message, true);
+    setStatus(message, isError);
     forms.forEach((form) => { form.querySelector('button').disabled = true; });
     if (refreshButton) refreshButton.disabled = true;
     lifetimeController.abort();
@@ -95,7 +95,8 @@
       button.classList.toggle('is-own', isOwn);
       button.setAttribute('aria-pressed', String(isOwn));
       button.setAttribute('aria-label', `${cell.label}${isOwn ? ' — coché par vous' : ''}`);
-      form.querySelector('input[name="marked"]').value = String(!isOwn);
+      const markedInput = form.querySelector('input[name="marked"]');
+      if (markedInput) markedInput.value = String(!isOwn);
 
       const label = form.querySelector('[data-cell-label]');
       label.textContent = cell.label;
@@ -111,7 +112,13 @@
     game.querySelector('[data-participant-count]').textContent = String(state.participants.length);
     currentVersion = state.version;
     game.dataset.version = String(state.version);
-    setStatus('Grille à jour');
+    if (state.status === 'archived') {
+      game.dataset.readonly = 'true';
+      game.dataset.snapshotId = String(state.snapshotId || '');
+      stop('Partie terminée — consultation en lecture seule.', false);
+    } else {
+      setStatus('Grille à jour');
+    }
   }
 
   async function fetchState() {
@@ -136,7 +143,7 @@
       try {
         const state = await fetchState();
         if (stopped) return;
-        if (state.version > currentVersion) {
+        if (state.version > currentVersion || state.status === 'archived') {
           renderState(state);
         } else {
           setStatus('Grille à jour');
@@ -174,6 +181,10 @@
         stop('Ce lien ou cette grille n’est plus valide.');
         return;
       }
+      if (payload?.error?.code === 'game_archived') {
+        stop('Partie terminée — consultation en lecture seule.', false);
+        return;
+      }
       if (!response.ok || !payload || !payload.ok) {
         throw new Error(payload?.error?.message || 'Le cochage n’a pas pu être enregistré.');
       }
@@ -188,6 +199,11 @@
     } finally {
       button.disabled = stopped;
     }
+  }
+
+  if (game.dataset.readonly === 'true') {
+    stop('Archive en lecture seule.', false);
+    return;
   }
 
   forms.forEach((form) => {

@@ -1,4 +1,5 @@
 <%- include('partials/header', { title, script }) %>
+<% const locked = state.status === 'archived'; %>
 
 <div class="page-heading">
   <div>
@@ -6,10 +7,16 @@
     <h1>Administration</h1>
     <p>Préparez la grille, distribuez les liens et gardez une vue sur la partie.</p>
   </div>
-  <span class="version-badge">Version <%= state.version %></span>
+  <span class="version-badge"><%= locked ? 'Archivée' : `Version ${state.version}` %></span>
 </div>
 
 <% if (notice) { %><div class="notice" role="status"><%= notice %></div><% } %>
+<% if (locked) { %>
+  <section class="archive-banner" aria-label="Partie archivée">
+    <div><strong>Partie terminée.</strong> La grille et les cochages sont figés. Les liens participants ouvrent cette archive en lecture seule.</div>
+    <a href="<%= basePath %>/snapshots/<%= state.snapshotId %>">Revoir l’état final →</a>
+  </section>
+<% } %>
 
 <section class="panel" aria-labelledby="grid-heading">
   <div class="section-heading">
@@ -21,7 +28,7 @@
   </div>
   <form method="post" action="<%= basePath %>/grid">
     <label for="game-title">Titre de la partie</label>
-    <input id="game-title" name="title" type="text" value="<%= state.title %>" required maxlength="80" autocomplete="off">
+    <input id="game-title" name="title" type="text" value="<%= state.title %>" required maxlength="80" autocomplete="off" <%= locked ? 'disabled' : '' %>>
 
     <fieldset class="grid-editor">
       <legend>Libellés des cases</legend>
@@ -29,13 +36,13 @@
         <% state.cells.forEach((cell) => { %>
           <label class="grid-editor__field" for="cell-<%= cell.id %>">
             <span>Case <%= cell.position %></span>
-            <input id="cell-<%= cell.id %>" name="labels" type="text" value="<%= cell.label %>" required maxlength="120" autocomplete="off">
+            <input id="cell-<%= cell.id %>" name="labels" type="text" value="<%= cell.label %>" required maxlength="120" autocomplete="off" <%= locked ? 'disabled' : '' %>>
           </label>
         <% }) %>
       </div>
     </fieldset>
-    <button type="submit">Enregistrer la grille</button>
-    <p class="form-hint">Modifier les textes conserve les participants et leurs cochages.</p>
+    <button type="submit" <%= locked ? 'disabled' : '' %>>Enregistrer la grille</button>
+    <p class="form-hint"><%= locked ? 'La grille est figée dans cette archive.' : 'Modifier les textes conserve les participants et leurs cochages.' %></p>
   </form>
 </section>
 
@@ -51,9 +58,9 @@
   <form class="inline-form" method="post" action="<%= basePath %>/participants">
     <div>
       <label for="participant-name">Nom du participant <span class="muted">(facultatif)</span></label>
-      <input id="participant-name" name="name" type="text" maxlength="40" placeholder="Ex. Camille" autocomplete="off">
+      <input id="participant-name" name="name" type="text" maxlength="40" placeholder="Ex. Camille" autocomplete="off" <%= locked ? 'disabled' : '' %>>
     </div>
-    <button type="submit">Ajouter un participant</button>
+    <button type="submit" <%= locked ? 'disabled' : '' %>>Ajouter un participant</button>
   </form>
 
   <% if (participants.length === 0) { %>
@@ -73,7 +80,7 @@
             <button type="button" class="secondary outline" data-copy-target="link-<%= participant.id %>">Copier</button>
           </div>
           <form method="post" action="<%= basePath %>/participants/<%= participant.id %>/delete" data-confirm="Supprimer <%= participant.name %> et tous ses cochages ?">
-            <button type="submit" class="secondary outline danger-button">Supprimer</button>
+            <button type="submit" class="secondary outline danger-button" <%= locked ? 'disabled' : '' %>>Supprimer</button>
           </form>
         </article>
       <% }) %>
@@ -83,20 +90,56 @@
   <% } %>
 </section>
 
-<section class="panel danger-zone" aria-labelledby="danger-heading">
-  <div>
-    <p class="eyebrow">Actions sensibles</p>
-    <h2 id="danger-heading">Réinitialiser la partie</h2>
-    <p>Ces actions sont appliquées immédiatement à la grille partagée.</p>
+<section class="panel archive-panel" aria-labelledby="archive-heading">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow"><%= locked ? 'État final conservé' : 'Fin de partie' %></p>
+      <h2 id="archive-heading"><%= locked ? 'Partie archivée' : 'Terminer et archiver' %></h2>
+    </div>
   </div>
-  <div class="danger-zone__actions">
-    <form method="post" action="<%= basePath %>/reset-marks" data-confirm="Effacer tous les cochages ? La grille et les participants seront conservés.">
-      <button type="submit" class="secondary outline">Effacer les cochages</button>
+  <% if (locked) { %>
+    <p>L’état final reste consultable par l’admin et par les participants avec leurs liens habituels, sans possibilité de modification.</p>
+    <div class="archive-panel__actions">
+      <a href="<%= basePath %>/snapshots/<%= state.snapshotId %>" role="button" class="secondary outline">Revoir l’archive</a>
+      <form method="post" action="<%= basePath %>/reset-game" data-confirm="Démarrer un nouveau bingo ? L’archive actuelle et les anciens liens en lecture seule seront conservés.">
+        <button type="submit">Démarrer un nouveau bingo</button>
+      </form>
+    </div>
+  <% } else { %>
+    <p>La clôture fige la grille, les participants et tous les cochages dans l’historique. Les liens personnels permettront ensuite uniquement de consulter l’archive.</p>
+    <form method="post" action="<%= basePath %>/finalize" data-confirm="Terminer et archiver cette partie ? La grille et les cochages seront figés en lecture seule pour tous les participants.">
+      <button type="submit">Terminer et archiver</button>
     </form>
-    <form method="post" action="<%= basePath %>/reset-game" data-confirm="Tout réinitialiser ? Les participants, les liens et les cochages seront supprimés, et les textes d’exemple restaurés.">
-      <button type="submit" class="danger-button">Tout réinitialiser</button>
-    </form>
-  </div>
+  <% } %>
 </section>
+
+<section class="panel" aria-labelledby="history-heading">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">Mémoire des parties</p>
+      <h2 id="history-heading">Dernières archives</h2>
+    </div>
+    <a href="<%= basePath %>/snapshots" class="text-link">Tout l’historique →</a>
+  </div>
+  <%- include('partials/snapshot-list', { snapshots, basePath, formatDate, emptyMessage: 'Aucun bingo archivé pour le moment. Terminez une partie pour créer la première archive.' }) %>
+</section>
+
+<% if (!locked) { %>
+  <section class="panel danger-zone" aria-labelledby="danger-heading">
+    <div>
+      <p class="eyebrow">Actions sensibles</p>
+      <h2 id="danger-heading">Réinitialiser la partie</h2>
+      <p>Ces actions sont appliquées immédiatement à la grille partagée. Les archives déjà créées sont conservées.</p>
+    </div>
+    <div class="danger-zone__actions">
+      <form method="post" action="<%= basePath %>/reset-marks" data-confirm="Effacer tous les cochages ? La grille et les participants seront conservés.">
+        <button type="submit" class="secondary outline">Effacer les cochages</button>
+      </form>
+      <form method="post" action="<%= basePath %>/reset-game" data-confirm="Tout réinitialiser ? Les participants, les liens et les cochages seront supprimés, et les textes d’exemple restaurés. Les archives seront conservées.">
+        <button type="submit" class="danger-button">Tout réinitialiser</button>
+      </form>
+    </div>
+  </section>
+<% } %>
 
 <%- include('partials/footer') %>

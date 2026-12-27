@@ -2,30 +2,37 @@
 
 <div class="game-heading">
   <div>
-    <p class="eyebrow">Grille partagée</p>
+    <p class="eyebrow"><%= readOnly ? 'Archive en lecture seule' : 'Grille partagée' %></p>
     <h1 data-game-title><%= state.title %></h1>
-    <p>Cliquez sur une case pour ajouter ou retirer votre couleur.</p>
+    <p><%= readOnly ? 'Cette partie est terminée. Vous pouvez consulter son état final sans le modifier.' : 'Cliquez sur une case pour ajouter ou retirer votre couleur.' %></p>
   </div>
   <div class="current-player">
     <span class="avatar" style="--avatar-color: <%= participant.color %>; --avatar-text: <%= participant.textColor %>" aria-hidden="true"><%= participant.initial %></span>
-    <div><small>Vous jouez en tant que</small><strong><%= participant.name %></strong></div>
+    <div><small><%= readOnly ? 'Archive consultée en tant que' : 'Vous jouez en tant que' %></small><strong><%= participant.name %></strong></div>
   </div>
 </div>
 
-<section id="game" data-game data-state-url="/p/<%= token %>/state" data-version="<%= state.version %>" data-participant-id="<%= participant.id %>" aria-label="Grille de bingo interactive">
+<% if (readOnly) { %>
+  <section class="archive-banner" aria-label="Partie terminée">
+    <div><strong>Partie terminée.</strong> Cette archive est figée en lecture seule.</div>
+    <span>Archive #<%= snapshotId %><% if (snapshotCreatedAt) { %><br><%= snapshotCreatedAt %><% } %></span>
+  </section>
+<% } %>
+
+<section id="game" data-game data-state-url="/p/<%= token %>/state" data-version="<%= state.version %>" data-participant-id="<%= participant.id %>" data-readonly="<%= readOnly ? 'true' : 'false' %>" data-snapshot-id="<%= snapshotId || '' %>" aria-label="<%= readOnly ? 'Archive de la grille de bingo' : 'Grille de bingo interactive' %>">
   <div class="game-toolbar">
-    <p class="sync-status" id="sync-status" role="status" aria-live="polite"><span class="sync-status__dot" aria-hidden="true"></span><span data-sync-message>Synchronisation automatique active</span></p>
-    <button type="button" id="refresh-game" class="secondary outline js-only">Actualiser</button>
+    <p class="sync-status" id="sync-status" role="status" aria-live="polite"><span class="sync-status__dot" aria-hidden="true"></span><span data-sync-message><%= readOnly ? 'Archive en lecture seule' : 'Synchronisation automatique active' %></span></p>
+    <% if (!readOnly) { %><button type="button" id="refresh-game" class="secondary outline js-only">Actualiser</button><% } %>
   </div>
 
-  <noscript><p class="notice">JavaScript est désactivé : les cochages fonctionnent, mais rechargez la page pour voir les choix des autres.</p></noscript>
+  <% if (!readOnly) { %><noscript><p class="notice">JavaScript est désactivé : les cochages fonctionnent, mais rechargez la page pour voir les choix des autres.</p></noscript><% } %>
 
-  <ol class="bingo-grid">
+  <ol class="bingo-grid<%= readOnly ? ' bingo-grid--readonly' : '' %>">
     <% state.cells.forEach((cell) => { const isOwn = cell.marks.some((mark) => mark.id === participant.id); %>
       <li class="bingo-grid__item">
         <form method="post" action="/p/<%= token %>/cells/<%= cell.id %>/mark" data-cell-form data-cell-id="<%= cell.id %>">
-          <input type="hidden" name="marked" value="<%= isOwn ? 'false' : 'true' %>">
-          <button type="submit" class="bingo-cell<%= isOwn ? ' is-own' : '' %>" style="--own-color: <%= participant.color %>" aria-pressed="<%= isOwn %>" aria-label="<%= cell.label %><%= isOwn ? ' — coché par vous' : '' %>" data-cell-button>
+          <% if (!readOnly) { %><input type="hidden" name="marked" value="<%= isOwn ? 'false' : 'true' %>"><% } %>
+          <button type="<%= readOnly ? 'button' : 'submit' %>" class="bingo-cell<%= isOwn ? ' is-own' : '' %><%= readOnly ? ' is-readonly' : '' %>" style="--own-color: <%= participant.color %>" aria-pressed="<%= isOwn %>" aria-label="<%= cell.label %><%= isOwn ? ' — coché par vous' : '' %>" data-cell-button<% if (readOnly) { %> disabled aria-disabled="true"<% } %>>
             <span class="bingo-cell__top">
               <span class="bingo-cell__number"><%= String(cell.position).padStart(2, '0') %></span>
               <span class="bingo-cell__check" aria-hidden="true">✓</span>
@@ -44,7 +51,7 @@
 
   <section class="legend-panel" aria-labelledby="players-heading">
     <div class="section-heading">
-      <h2 id="players-heading">Les couleurs en jeu</h2>
+      <h2 id="players-heading"><%= readOnly ? 'Les couleurs de l’archive' : 'Les couleurs en jeu' %></h2>
       <span class="counter" data-participant-count><%= state.participants.length %></span>
     </div>
     <ul class="player-legend" data-player-legend>
