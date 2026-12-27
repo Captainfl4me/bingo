@@ -11,6 +11,8 @@ const SCHEMA = `
     title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 80),
     version INTEGER NOT NULL DEFAULT 1,
     next_participant_number INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+    current_snapshot_id INTEGER,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -36,9 +38,39 @@ const SCHEMA = `
     PRIMARY KEY (participant_id, cell_id)
   );
 
+  CREATE TABLE IF NOT EXISTS snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 80),
+    version INTEGER NOT NULL,
+    state_json TEXT NOT NULL CHECK (json_valid(state_json)),
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS snapshot_access (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+    participant_id INTEGER NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    PRIMARY KEY (snapshot_id, participant_id)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_marks_cell_id ON marks(cell_id);
   CREATE INDEX IF NOT EXISTS idx_participants_token ON participants(token);
+  CREATE INDEX IF NOT EXISTS idx_snapshots_created_at ON snapshots(created_at);
 `;
+
+function migrateGameState(db) {
+  const columns = db.pragma('table_info(game_state)').map((column) => column.name);
+  if (!columns.includes('status')) {
+    db.exec(`
+      ALTER TABLE game_state
+      ADD COLUMN status TEXT NOT NULL DEFAULT 'active'
+      CHECK (status IN ('active', 'archived'))
+    `);
+  }
+  if (!columns.includes('current_snapshot_id')) {
+    db.exec('ALTER TABLE game_state ADD COLUMN current_snapshot_id INTEGER');
+  }
+}
 
 function openDatabase(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
@@ -48,6 +80,7 @@ function openDatabase(dataDir) {
   db.pragma('busy_timeout = 5000');
   db.pragma('synchronous = NORMAL');
   db.exec(SCHEMA);
+  migrateGameState(db);
 
   db.prepare(`
     INSERT OR IGNORE INTO game_state (id, title)

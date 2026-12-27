@@ -1,0 +1,91 @@
+<%- include('partials/header', { title, script }) %>
+<% const state = snapshot.state; %>
+
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">Archive #<%= snapshot.id %></p>
+    <h1><%= snapshot.title %></h1>
+    <p>État final enregistré le <%= formatDate(snapshot.createdAt) %>.</p>
+  </div>
+  <span class="version-badge">Lecture seule</span>
+</div>
+
+<nav class="breadcrumb" aria-label="Navigation dans les archives">
+  <a href="<%= basePath %>">Administration</a>
+  <span aria-hidden="true">/</span>
+  <a href="<%= basePath %>/snapshots">Historique</a>
+  <span aria-hidden="true">/</span>
+  <span>Archive #<%= snapshot.id %></span>
+</nav>
+
+<% if (notice) { %><div class="notice" role="status"><%= notice %></div><% } %>
+
+<section class="archive-banner" aria-label="Archive en lecture seule">
+  <div><strong>Partie terminée.</strong> Cette grille et ses cochages sont conservés tels quels, sans possibilité de modification.</div>
+  <span>Version <%= snapshot.version %></span>
+</section>
+
+<section class="snapshot-stats" aria-label="Résumé de la partie">
+  <article class="card snapshot-stat"><strong><%= snapshot.participantCount %></strong><span>participants</span></article>
+  <article class="card snapshot-stat"><strong><%= snapshot.markedCellCount %></strong><span>cases cochées</span></article>
+  <article class="card snapshot-stat"><strong><%= snapshot.totalMarkCount %></strong><span>cochages au total</span></article>
+</section>
+
+<section class="panel" aria-labelledby="final-grid-heading">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">État figé</p>
+      <h2 id="final-grid-heading">La grille finale</h2>
+    </div>
+    <span class="counter">25 cases</span>
+  </div>
+  <ol class="bingo-grid bingo-grid--readonly" aria-label="Grille finale en lecture seule">
+    <% state.cells.forEach((cell) => { %>
+      <li class="bingo-grid__item">
+        <div class="bingo-cell bingo-cell--static<%= cell.marks.length > 0 ? ' has-marks' : '' %>">
+          <span class="bingo-cell__top">
+            <span class="bingo-cell__number"><%= String(cell.position).padStart(2, '0') %></span>
+            <% if (cell.marks.length > 0) { %><span class="snapshot-cell__count"><%= cell.marks.length %></span><% } %>
+          </span>
+          <span class="bingo-cell__label" title="<%= cell.label %>"><%= cell.label %></span>
+          <span class="bingo-cell__marks">
+            <% cell.marks.forEach((mark) => { %>
+              <span class="player-mark" style="--mark-color: <%= mark.color %>; --mark-text: <%= mark.textColor %>" title="<%= mark.name %>" role="img" aria-label="Coché par <%= mark.name %>"><%= mark.initial %></span>
+            <% }) %>
+          </span>
+        </div>
+      </li>
+    <% }) %>
+  </ol>
+</section>
+
+<section class="panel" aria-labelledby="snapshot-players-heading">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">Détail par joueur</p>
+      <h2 id="snapshot-players-heading">Participants et cochages</h2>
+    </div>
+  </div>
+  <ul class="player-legend snapshot-player-list">
+    <% snapshot.participants.forEach((participant) => { %>
+      <li class="player-legend__item">
+        <span class="player-mark" style="--mark-color: <%= participant.color %>; --mark-text: <%= participant.textColor %>" aria-hidden="true"><%= participant.initial %></span>
+        <span><%= participant.name %></span>
+        <small><%= participant.markCount %> cases</small>
+      </li>
+    <% }) %>
+  </ul>
+</section>
+
+<section class="panel danger-zone" aria-labelledby="delete-snapshot-heading">
+  <div>
+    <p class="eyebrow">Action définitive</p>
+    <h2 id="delete-snapshot-heading">Supprimer cette archive</h2>
+    <p><% if (currentArchive) { %>La suppression démarrera aussi un nouveau bingo et invalidera les liens de cette archive.<% } else { %>La partie active ne sera pas touchée, mais les liens de cette archive ne fonctionneront plus.<% } %></p>
+  </div>
+  <form method="post" action="<%= basePath %>/snapshots/<%= snapshot.id %>/delete" data-confirm="<%= currentArchive ? 'Supprimer définitivement cette archive et démarrer un nouveau bingo ? Les liens associés ne fonctionneront plus.' : 'Supprimer définitivement cette archive ? Les liens associés ne fonctionneront plus.' %>">
+    <button type="submit" class="danger-button">Supprimer l’archive</button>
+  </form>
+</section>
+
+<%- include('partials/footer') %>

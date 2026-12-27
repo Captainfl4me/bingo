@@ -14,6 +14,8 @@ Application web simple pour compléter une **grille de bingo 5 × 5 commune**. C
 - Formulaires POST utilisables sans JavaScript.
 - Interface responsive basée sur **Pico CSS**, servi localement.
 - Persistance SQLite et déploiement Docker non root.
+- Clôture d’une partie avec conservation de l’état final dans un historique admin.
+- Archives en lecture seule pour l’admin et les participants, avec suppression contrôlée.
 
 La détection automatique d’une ligne gagnante n’est pas incluse.
 
@@ -59,6 +61,22 @@ DATA_DIR=./data npm run dev
 ```
 
 `DATA_DIR` vaut `./data` par défaut hors Docker. Ne commitez ni `.env` ni `data/`.
+
+## Terminer et revoir un bingo
+
+Dans l’administration, **« Terminer et archiver »** fige la partie dans l’historique :
+
+- la grille, les participants, leurs couleurs et tous les cochages sont conservés dans un instantané en lecture seule ;
+- les liens personnels existants ouvrent cet état final sans permettre de nouveaux cochages ;
+- la page de détail admin présente la date, la grille finale et les statistiques par participant ;
+- **« Démarrer un nouveau bingo »** réinitialise la partie active sans supprimer les archives, et les anciens liens continuent d’ouvrir leur propre archive.
+
+La page **Historique des bingos** liste toutes les archives. Chaque archive peut être supprimée depuis sa page de détail :
+
+- supprimer une **ancienne archive** ne change pas la partie active ;
+- supprimer **l’archive courante** démarre aussi un nouveau bingo et révoque les liens de l’archive supprimée.
+
+Les instantanés ne contiennent aucun jeton en clair. Seuls des hashes SHA-256 sont conservés pour retrouver les archives associées aux anciens liens.
 
 ## Docker
 
@@ -157,6 +175,9 @@ Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 - les couleurs, liens et droits de chaque participant ;
 - le cochage/décochage transactionnel, l’idempotence des doublons et les resets ;
 - la persistance après réouverture de la base ;
+- la clôture, l’immuabilité des archives et la lecture seule des anciens liens ;
+- la suppression d’une ancienne archive ou de l’archive courante ;
+- la migration additive d’une base SQLite existante ;
 - les réponses HTML/JSON, l’absence de fuite de jetons et des codes internes ;
 - les origines HTTP/HTTPS, les requêtes intersite et les en-têtes de sécurité.
 
@@ -183,6 +204,7 @@ AGENTS.md                Conventions du dépôt
 - Une URL personnelle est un **identifiant bearer** : toute personne qui la possède peut jouer avec cette identité. Transmettez-la uniquement à son destinataire.
 - L’URL organisateur est également secrète. Elle peut apparaître dans les journaux du reverse proxy ou l’historique du navigateur ; protégez ces accès et utilisez HTTPS.
 - Les jetons participants ne sont jamais inclus dans l’état JSON public.
+- Les archives ne stockent aucun jeton en clair : seuls des hashes SHA-256 sont utilisés pour retrouver les liens en lecture seule.
 - `Referrer-Policy: same-origin` empêche la fuite des URL secrètes vers les sites tiers tout en permettant les formulaires POST same-origin dans Chrome.
 - Lorsqu’il est présent, `Origin` doit correspondre exactement à `BASE_URL` (schéma, hôte et port). Les clients non navigateur sans `Origin` restent acceptés, mais le jeton du lien est toujours vérifié.
 - Prévoyez une seule instance Node par base SQLite. Pour une installation multi-réplicas, il faudra migrer vers une base client/serveur.

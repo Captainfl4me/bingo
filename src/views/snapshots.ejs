@@ -1,0 +1,25 @@
+<%- include('partials/header', { title, script }) %>
+
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">Mémoire des parties</p>
+    <h1>Historique des bingos</h1>
+    <p>Retrouvez les états finaux figés lors des clôtures précédentes.</p>
+  </div>
+  <a href="<%= basePath %>" role="button" class="secondary outline">← Administration</a>
+</div>
+
+<% if (notice) { %><div class="notice" role="status"><%= notice %></div><% } %>
+
+<section class="panel" aria-labelledby="snapshots-heading">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">Archives en lecture seule</p>
+      <h2 id="snapshots-heading">Les anciens bingos</h2>
+    </div>
+    <span class="counter"><%= snapshots.length %></span>
+  </div>
+  <%- include('partials/snapshot-list', { snapshots, basePath, formatDate, emptyMessage: 'Aucun bingo archivé pour le moment. Terminez une partie depuis l’administration pour créer la première archive.' }) %>
+</section>
+
+<%- include('partials/footer') %>

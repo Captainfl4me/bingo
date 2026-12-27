@@ -4,6 +4,7 @@ const express = require('express');
 const { wantsJson } = require('../http');
 const { tokenRateLimit } = require('../rate-limit');
 const { AppError } = require('../errors');
+const { formatDate } = require('../presenters');
 
 function parseMarked(value) {
   if (value === 'true') return true;
@@ -17,30 +18,39 @@ function createParticipantRouter({ service }) {
   const markLimiter = tokenRateLimit({ windowMs: 60 * 1000, limit: 120 });
 
   router.use('/:token', (req, res, next) => {
-    const participant = service.findParticipantByToken(req.params.token);
-    if (!participant) {
+    const context = service.resolveParticipant(req.params.token);
+    if (!context) {
       return next(new AppError(404, 'Ce lien participant est invalide ou a été supprimé.', 'invalid_participant'));
     }
-    req.participant = participant;
+    req.participantContext = context;
+    req.participant = context.participant;
     res.set('Cache-Control', 'no-store');
     return next();
   });
 
   router.get('/:token', (req, res) => {
+    const context = req.participantContext;
     res.render('participant', {
-      title: service.getGame().title,
+      title: context.state.title,
       script: '/js/participant.js',
-      state: service.getPublicState(),
+      state: context.state,
       participant: req.participant,
       token: req.params.token,
+      readOnly: context.readOnly,
+      snapshotId: context.snapshotId,
+      snapshotCreatedAt: formatDate(context.snapshotCreatedAt),
     });
   });
 
   router.get('/:token/state', stateLimiter, (req, res) => {
-    res.json(service.getPublicState());
+    res.json(req.participantContext.state);
   });
 
-  router.post('/:token/cells/:cellId/mark', markLimiter, (req, res) => {
+  router.post('/:token/cells/:cellId/mark', markLimiter, (req, res, next) => {
+    if (req.participantContext.readOnly) {
+      return next(new AppError(403, 'Cette archive est en lecture seule.', 'game_archived'));
+    }
+
     const result = service.setMark(
       req.participant.id,
       Number(req.params.cellId),
