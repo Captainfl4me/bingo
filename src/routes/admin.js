@@ -1,11 +1,11 @@
 'use strict';
 
 const express = require('express');
-const { safeTokenEqual } = require('../http');
-const { tokenRateLimit } = require('../rate-limit');
-const { AppError } = require('../errors');
+const { createAdminAuth } = require('../admin-auth');
+const { adminLoginRateLimit } = require('../rate-limit');
 const { formatDate } = require('../presenters');
 
+const BASE_PATH = '/admin';
 const NOTICES = Object.freeze({
   'grid-updated': 'La grille a été mise à jour. Les cochages sont conservés.',
   'participant-added': 'Le participant et son lien personnel ont été créés.',
@@ -24,18 +24,40 @@ function getNotice(value) {
 
 function createAdminRouter({ service, config }) {
   const router = express.Router();
-  const limiter = tokenRateLimit({ windowMs: 15 * 60 * 1000, limit: 200 });
+  const auth = createAdminAuth({
+    password: config.adminPassword,
+    secureCookie: config.isProduction && new URL(config.baseUrl).protocol === 'https:',
+  });
+  const loginLimiter = adminLoginRateLimit({ windowMs: 15 * 60 * 1000, limit: 10 });
 
-  router.use('/:token', (req, res, next) => {
-    if (!safeTokenEqual(req.params.token, config.adminToken)) {
-      return next(new AppError(404, 'Page introuvable.', 'not_found'));
-    }
-    return next();
-  }, limiter);
-
-  function basePath(req) {
-    return `/admin/${encodeURIComponent(req.params.token)}`;
+  function renderLogin(req, res, status = 200) {
+    res.status(status).render('login', {
+      title: 'Connexion administrateur',
+      script: null,
+      error: status === 401 ? 'Mot de passe incorrect.' : null,
+      notice: req.query.notice === 'logged-out' ? 'Vous êtes maintenant déconnecté.' : null,
+    });
   }
+
+  router.get('/login', (req, res) => {
+    if (auth.isAuthenticated(req)) return res.redirect(302, BASE_PATH);
+    return renderLogin(req, res);
+  });
+
+  router.post('/login', loginLimiter, (req, res) => {
+    if (!auth.verifyPassword(req.body?.password)) {
+      return renderLogin(req, res, 401);
+    }
+    auth.startSession(req, res);
+    return res.redirect(303, BASE_PATH);
+  });
+
+  router.post('/logout', auth.requireAuth, (req, res) => {
+    auth.endSession(req, res);
+    res.redirect(303, '/admin/login?notice=logged-out');
+  });
+
+  router.use(auth.requireAuth);
 
   function renderAdmin(req, res, status = 200) {
     const state = service.getAdminState();
@@ -50,29 +72,29 @@ function createAdminRouter({ service, config }) {
       state,
       participants,
       snapshots: service.listSnapshots().slice(0, 5),
-      basePath: basePath(req),
+      basePath: BASE_PATH,
       notice: getNotice(req.query.notice),
       formatDate,
     });
   }
 
-  router.get('/:token/snapshots', (req, res) => {
+  router.get('/snapshots', (req, res) => {
     res.render('snapshots', {
       title: 'Historique des bingos',
       script: null,
-      basePath: basePath(req),
+      basePath: BASE_PATH,
       snapshots: service.listSnapshots(),
       notice: getNotice(req.query.notice),
       formatDate,
     });
   });
 
-  router.get('/:token/snapshots/:id', (req, res) => {
+  router.get('/snapshots/:id', (req, res) => {
     const snapshot = service.getSnapshot(Number(req.params.id));
     res.render('snapshot', {
       title: snapshot.title,
       script: '/js/admin.js',
-      basePath: basePath(req),
+      basePath: BASE_PATH,
       snapshot,
       currentArchive: service.getGame().currentSnapshotId === snapshot.id,
       notice: getNotice(req.query.notice),
@@ -80,44 +102,44 @@ function createAdminRouter({ service, config }) {
     });
   });
 
-  router.get('/:token', (req, res) => renderAdmin(req, res));
+  router.get('/', (req, res) => renderAdmin(req, res));
 
-  router.post('/:token/grid', (req, res) => {
+  router.post('/grid', (req, res) => {
     service.updateGrid(req.body?.title, req.body?.labels);
-    res.redirect(303, `${basePath(req)}?notice=grid-updated`);
+    res.redirect(303, `${BASE_PATH}?notice=grid-updated`);
   });
 
-  router.post('/:token/participants', (req, res) => {
+  router.post('/participants', (req, res) => {
     service.addParticipant(req.body?.name);
-    res.redirect(303, `${basePath(req)}?notice=participant-added`);
+    res.redirect(303, `${BASE_PATH}?notice=participant-added`);
   });
 
-  router.post('/:token/participants/:id/delete', (req, res) => {
+  router.post('/participants/:id/delete', (req, res) => {
     service.removeParticipant(Number(req.params.id));
-    res.redirect(303, `${basePath(req)}?notice=participant-removed`);
+    res.redirect(303, `${BASE_PATH}?notice=participant-removed`);
   });
 
-  router.post('/:token/finalize', (req, res) => {
+  router.post('/finalize', (req, res) => {
     const snapshot = service.finalizeGame();
-    res.redirect(303, `${basePath(req)}/snapshots/${snapshot.id}?notice=game-finalized`);
+    res.redirect(303, `${BASE_PATH}/snapshots/${snapshot.id}?notice=game-finalized`);
   });
 
-  router.post('/:token/snapshots/:id/delete', (req, res) => {
+  router.post('/snapshots/:id/delete', (req, res) => {
     const deletedCurrent = service.deleteSnapshot(Number(req.params.id));
     if (deletedCurrent) {
-      return res.redirect(303, `${basePath(req)}?notice=current-snapshot-deleted`);
+      return res.redirect(303, `${BASE_PATH}?notice=current-snapshot-deleted`);
     }
-    return res.redirect(303, `${basePath(req)}/snapshots?notice=snapshot-deleted`);
+    return res.redirect(303, `${BASE_PATH}/snapshots?notice=snapshot-deleted`);
   });
 
-  router.post('/:token/reset-marks', (req, res) => {
+  router.post('/reset-marks', (req, res) => {
     service.resetMarks();
-    res.redirect(303, `${basePath(req)}?notice=marks-reset`);
+    res.redirect(303, `${BASE_PATH}?notice=marks-reset`);
   });
 
-  router.post('/:token/reset-game', (req, res) => {
+  router.post('/reset-game', (req, res) => {
     service.resetGame();
-    res.redirect(303, `${basePath(req)}?notice=game-reset`);
+    res.redirect(303, `${BASE_PATH}?notice=game-reset`);
   });
 
   return router;

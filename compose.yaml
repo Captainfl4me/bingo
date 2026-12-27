@@ -1,5 +1,5 @@
 # Exemple de déploiement derrière un reverse proxy présent sur l’hôte.
-# Copiez .env.example vers .env et renseignez BASE_URL et ADMIN_TOKEN.
+# Copiez .env.example vers .env et renseignez BASE_URL et ADMIN_PASSWORD.
 services:
   bingo:
     build:
@@ -12,7 +12,7 @@ services:
       PORT: 3000
       DATA_DIR: /data
       BASE_URL: ${BASE_URL:?Renseignez BASE_URL dans le fichier .env}
-      ADMIN_TOKEN: ${ADMIN_TOKEN:?Renseignez ADMIN_TOKEN dans le fichier .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Renseignez ADMIN_PASSWORD dans le fichier .env}
       TRUST_PROXY: ${TRUST_PROXY:-false}
     ports:
       # Le reverse proxy de l’hôte joint 127.0.0.1:3000.

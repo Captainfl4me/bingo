@@ -1107,6 +1107,79 @@ button.secondary.danger-button:hover {
   }
 }
 
+/* Connexion et session administrateur */
+.organizer-hint {
+  flex-wrap: wrap;
+}
+
+.page-heading__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.page-heading__actions > a {
+  width: auto;
+  margin: 0;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.logout-form {
+  margin: 0;
+}
+
+.logout-form button {
+  width: auto;
+  margin: 0;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.login-panel {
+  width: min(100%, 30rem);
+  margin: clamp(2rem, 8vw, 5rem) auto;
+}
+
+.login-panel h1 {
+  margin: 0 0 0.75rem;
+  color: var(--navy);
+  font-size: clamp(1.8rem, 5vw, 2.35rem);
+  letter-spacing: -0.04em;
+}
+
+.login-panel form {
+  margin-top: 1.5rem;
+}
+
+.login-panel .form-hint {
+  display: block;
+  margin: 1rem 0 0;
+  text-align: center;
+}
+
+.form-error {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #fecaca;
+  border-radius: 0.75rem;
+  background: #fff1f2;
+  color: #9f1239;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .page-heading__actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
 /* Archives et lecture seule */
 .text-link {
   color: var(--primary);

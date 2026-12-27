@@ -6,7 +6,10 @@
     <h1>Historique des bingos</h1>
     <p>Retrouvez les états finaux figés lors des clôtures précédentes.</p>
   </div>
-  <a href="<%= basePath %>" role="button" class="secondary outline">← Administration</a>
+  <div class="page-heading__actions">
+    <a href="<%= basePath %>" role="button" class="secondary outline">← Administration</a>
+    <%- include('partials/logout') %>
+  </div>
 </div>
 
 <% if (notice) { %><div class="notice" role="status"><%= notice %></div><% } %>

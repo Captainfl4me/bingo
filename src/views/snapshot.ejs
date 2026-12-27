@@ -7,7 +7,10 @@
     <h1><%= snapshot.title %></h1>
     <p>État final enregistré le <%= formatDate(snapshot.createdAt) %>.</p>
   </div>
-  <span class="version-badge">Lecture seule</span>
+  <div class="page-heading__actions">
+    <span class="version-badge">Lecture seule</span>
+    <%- include('partials/logout') %>
+  </div>
 </div>
 
 <nav class="breadcrumb" aria-label="Navigation dans les archives">

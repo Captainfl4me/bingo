@@ -14,7 +14,7 @@ try {
   server = app.listen(config.port, () => {
     console.log(`Bingo prêt sur le port ${config.port} (${config.nodeEnv}).`);
     if (!config.isProduction) {
-      console.log(`Administration locale : ${config.baseUrl}/admin/${config.adminToken}`);
+      console.log(`Administration locale : ${config.baseUrl}/admin`);
     }
   });
 } catch (error) {

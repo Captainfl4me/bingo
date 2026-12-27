@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const Database = require('better-sqlite3');
 const request = require('supertest');
-const { createTestContext, makeLabels, addParticipantViaAdmin } = require('./helpers');
+const { createTestContext, makeLabels, adminClient, addParticipantViaAdmin } = require('./helpers');
 const { openDatabase } = require('../src/db');
 const { GameService } = require('../src/game-service');
 const { DEFAULT_TITLE } = require('../src/defaults');
@@ -144,16 +144,17 @@ test('supprimer l’archive courante démarre un nouveau bingo et révoque ses l
 
 test('les routes admin et participant exposent l’historique sans permettre de modifier une archive', async (t) => {
   const context = createTestContext(t);
+  const adminSession = await adminClient(context);
   const alice = await addParticipantViaAdmin(context, 'Alice');
   const cellId = context.service.getPublicState().cells[0].id;
   await markRequest(context.app, alice, cellId).expect(200);
 
-  const finalized = await request(context.app)
+  const finalized = await adminSession
     .post(`${context.adminPath}/finalize`)
     .expect(303);
   assert.equal(finalized.headers.location, `${context.adminPath}/snapshots/1?notice=game-finalized`);
 
-  const detail = await request(context.app).get(finalized.headers.location).expect(200);
+  const detail = await adminSession.get(finalized.headers.location).expect(200);
   assert.match(detail.text, /Bingo partagé/);
   assert.match(detail.text, /Archive #1/);
   assert.match(detail.text, /Lecture seule/);
@@ -161,7 +162,7 @@ test('les routes admin et participant exposent l’historique sans permettre de 
   assert.match(detail.text, /Supprimer l’archive/);
   assert.equal(detail.text.includes(alice.token), false);
 
-  const history = await request(context.app).get(`${context.adminPath}/snapshots`).expect(200);
+  const history = await adminSession.get(`${context.adminPath}/snapshots`).expect(200);
   assert.match(history.text, /Les anciens bingos/);
   assert.match(history.text, /Bingo partagé/);
   assert.match(history.text, /Revoir/);
@@ -183,30 +184,31 @@ test('les routes admin et participant exposent l’historique sans permettre de 
 
   const forbidden = await markRequest(context.app, alice, cellId, false).expect(403);
   assert.equal(forbidden.body.error.code, 'game_archived');
-  await request(context.app)
+  await adminSession
     .post(`${context.adminPath}/participants`)
     .type('form')
     .send({ name: 'Eve' })
     .expect(409);
 
-  await request(context.app).post(`${context.adminPath}/reset-game`).expect(303);
+  await adminSession.post(`${context.adminPath}/reset-game`).expect(303);
   const oldPage = await request(context.app).get(`/p/${alice.token}`).expect(200);
   assert.match(oldPage.text, /Archive en lecture seule/);
 
-  const deleted = await request(context.app)
+  const deleted = await adminSession
     .post(`${context.adminPath}/snapshots/1/delete`)
     .expect(303);
   assert.equal(deleted.headers.location, `${context.adminPath}/snapshots?notice=snapshot-deleted`);
   await request(context.app).get(`/p/${alice.token}`).expect(404);
-  await request(context.app).get(`${context.adminPath}/snapshots/1`).expect(404);
+  await adminSession.get(`${context.adminPath}/snapshots/1`).expect(404);
 });
 
 test('la suppression HTTP de l’archive courante redirige vers le nouveau bingo', async (t) => {
   const context = createTestContext(t);
+  const adminSession = await adminClient(context);
   const alice = await addParticipantViaAdmin(context, 'Alice');
-  await request(context.app).post(`${context.adminPath}/finalize`).expect(303);
+  await adminSession.post(`${context.adminPath}/finalize`).expect(303);
 
-  const deleted = await request(context.app)
+  const deleted = await adminSession
     .post(`${context.adminPath}/snapshots/1/delete`)
     .expect(303);
 
@@ -214,7 +216,7 @@ test('la suppression HTTP de l’archive courante redirige vers le nouveau bingo
   assert.equal(context.service.getGame().status, 'active');
   assert.equal(context.service.listSnapshots().length, 0);
   await request(context.app).get(`/p/${alice.token}`).expect(404);
-  const admin = await request(context.app).get(deleted.headers.location).expect(200);
+  const admin = await adminSession.get(deleted.headers.location).expect(200);
   assert.match(admin.text, /L’archive a été supprimée et un nouveau bingo a été démarré/);
 });
 
