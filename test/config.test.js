@@ -15,20 +15,39 @@ test('la configuration valide le port et refuse les chemins dans BASE_URL', () =
   assert.throws(() => parseBaseUrl('ftp://bingo.test', 3000), /BASE_URL/);
 });
 
-test('la production exige un secret organisateur suffisamment long', () => {
-  assert.throws(() => loadConfig({ NODE_ENV: 'production', ADMIN_TOKEN: 'court' }), /32 caractères/);
+test('la production exige un mot de passe admin défini et suffisamment long', () => {
+  assert.throws(
+    () => loadConfig({ NODE_ENV: 'production', BASE_URL: 'https://bingo.test' }),
+    /ADMIN_PASSWORD doit être défini/,
+  );
+  assert.throws(
+    () => loadConfig({
+      NODE_ENV: 'production',
+      ADMIN_PASSWORD: 'court',
+      BASE_URL: 'https://bingo.test',
+    }),
+    /12 caractères/,
+  );
+
   const config = loadConfig({
     NODE_ENV: 'production',
-    ADMIN_TOKEN: 'x'.repeat(32),
+    ADMIN_PASSWORD: 'x'.repeat(12),
     BASE_URL: 'https://bingo.test',
     TRUST_PROXY: 'false',
   });
   assert.equal(config.isProduction, true);
+  assert.equal(config.adminPassword, 'x'.repeat(12));
+  assert.equal('adminToken' in config, false);
   assert.equal(config.trustProxy, false);
 });
 
+test('le développement conserve un mot de passe local documenté', () => {
+  const config = loadConfig({ NODE_ENV: 'development' });
+  assert.equal(config.adminPassword, 'dev-admin-password-change-me');
+});
+
 test('la production impose HTTPS sauf pour un test local en loopback', () => {
-  const base = { NODE_ENV: 'production', ADMIN_TOKEN: 'x'.repeat(32) };
+  const base = { NODE_ENV: 'production', ADMIN_PASSWORD: 'x'.repeat(12) };
   assert.throws(() => loadConfig({ ...base, BASE_URL: 'http://bingo.test' }), /HTTPS/);
   const local = loadConfig({ ...base, BASE_URL: 'http://127.0.0.1:3100' });
   assert.equal(local.baseUrl, 'http://127.0.0.1:3100');

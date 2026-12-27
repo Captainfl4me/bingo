@@ -7,6 +7,7 @@ Application web simple pour compléter une **grille de bingo 5 × 5 commune**. C
 ## Fonctionnalités
 
 - 25 libellés personnalisables depuis une page organisateur.
+- Administration par mot de passe d’environnement, sans identifiant ni jeton dans l’URL.
 - Liens personnels longs et aléatoires, sans identifiant ni mot de passe.
 - Couleur automatique et persistante, avec initiale pour rester lisible sans distinguer uniquement les couleurs.
 - Cochage et décochage limité au participant connecté par son lien.
@@ -24,7 +25,7 @@ La détection automatique d’une ligne gagnante n’est pas incluse.
 - Node.js 22, Express 5, EJS
 - SQLite / `better-sqlite3`
 - Pico CSS 2 et JavaScript vanilla
-- Helmet et limitation de débit par lien secret
+- Helmet, sessions administrateur et limitation de débit des connexions
 - Tests `node:test` et Supertest
 
 ## Démarrage local
@@ -36,11 +37,7 @@ npm ci
 npm run dev
 ```
 
-En développement sans configuration, l’adresse organisateur est :
-
-```text
-http://localhost:3000/admin/dev-admin-token-change-me
-```
+En développement sans configuration, ouvrez `http://localhost:3000/admin` et utilisez le mot de passe local `dev-admin-password-change-me`. Le formulaire ne demande aucun identifiant.
 
 Le serveur initialise 25 textes d’exemple. Dans la page organisateur :
 
@@ -53,7 +50,7 @@ Pour une configuration locale persistante :
 
 ```bash
 cp .env.example .env
-# Adaptez BASE_URL, ADMIN_TOKEN, puis chargez le fichier dans votre shell :
+# Adaptez BASE_URL, ADMIN_PASSWORD, puis chargez le fichier dans votre shell :
 set -a
 . ./.env
 set +a
@@ -61,6 +58,14 @@ DATA_DIR=./data npm run dev
 ```
 
 `DATA_DIR` vaut `./data` par défaut hors Docker. Ne commitez ni `.env` ni `data/`.
+
+## Authentification administrateur
+
+L’administration est accessible sur `/admin` et redirige vers `/admin/login` lorsque la session est absente. Seul le mot de passe est demandé : il est lu dans `ADMIN_PASSWORD`, jamais stocké dans SQLite et jamais modifiable depuis l’interface. En production, la variable est obligatoire et le mot de passe doit contenir au moins 12 caractères. Pour le changer, modifiez l’environnement puis redémarrez l’application.
+
+Une connexion réussie crée une session aléatoire côté serveur, valable 12 heures. Le cookie `bingo_admin_session` est limité à `/admin` et possède les attributs `HttpOnly` et `SameSite=Strict` ; il est aussi `Secure` en production HTTPS. La déconnexion révoque la session côté serveur. Les sessions étant conservées en mémoire, un redémarrage déconnecte l’administrateur, sans affecter la partie SQLite ni les liens participants.
+
+La connexion est limitée à 10 échecs par tranche de 15 minutes et par IP. Les participants ne passent pas par cette authentification : leurs liens personnels et leurs archives en lecture seule fonctionnent comme précédemment. Les anciennes URL `/admin/<token>` ne sont plus valides.
 
 ## Terminer et revoir un bingo
 
@@ -84,15 +89,14 @@ Les instantanés ne contiennent aucun jeton en clair. Seuls des hashes SHA-256 s
 
 ```bash
 cp .env.example .env
-# Générez le secret organisateur :
-openssl rand -hex 32
+# Renseignez BASE_URL et votre mot de passe ADMIN_PASSWORD.
 ```
 
 Dans `.env`, renseignez au minimum :
 
 ```dotenv
 BASE_URL=https://bingo.votre-domaine.fr
-ADMIN_TOKEN=collez-ici-les-64-caracteres-generes
+ADMIN_PASSWORD=votre-mot-de-passe-long-et-unique
 TRUST_PROXY=false
 ```
 
@@ -146,7 +150,7 @@ location / {
 
 Aucune configuration particulière de buffering n’est nécessaire : la synchronisation utilise de courtes requêtes JSON, pas de WebSocket ni de SSE. Terminez HTTPS sur le reverse proxy et redirigez HTTP vers HTTPS.
 
-`TRUST_PROXY` peut rester à `false`, car les limites de débit sont calculées par jeton et non par IP. Si vous avez besoin qu’Express connaisse l’IP ou le protocole d’origine, indiquez l’IP ou le réseau précis de votre proxy plutôt que de faire aveuglément confiance à toutes les adresses.
+Les liens participants sont limités par jeton, mais les échecs de connexion admin sont limités par IP. Derrière un reverse proxy, indiquez dans `TRUST_PROXY` l’IP ou le réseau précis du proxy pour que la limitation admin utilise la bonne adresse client. Évitez de faire aveuglément confiance à toutes les adresses.
 
 ## Configuration
 
@@ -154,7 +158,7 @@ Aucune configuration particulière de buffering n’est nécessaire : la synchro
 |---|---|---|
 | `PORT` | `3000` | Port HTTP interne |
 | `BASE_URL` | `http://localhost:PORT` | Origine publique des liens ; HTTPS exigé en production sauf loopback local |
-| `ADMIN_TOKEN` | valeur de développement | Secret de l’URL `/admin/<token>` ; 32 caractères minimum en production |
+| `ADMIN_PASSWORD` | `dev-admin-password-change-me` hors production | Mot de passe du formulaire `/admin/login` ; obligatoire et 12 caractères minimum en production |
 | `DATA_DIR` | `./data`, ou `/data` dans Docker | Dossier du fichier `bingo.db` |
 | `TRUST_PROXY` | `false` | Proxy de confiance Express (`true`, IP, réseau ou `false`) |
 | `NODE_ENV` | `development` | Active les réglages de production avec `production` |
@@ -171,6 +175,7 @@ Le workflow `.github/workflows/ci.yml` exécute `npm ci` puis `npm test` sur cha
 Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 
 - les 25 cases et la validation des libellés ;
+- la connexion admin, les cookies, l’expiration, la rotation, la déconnexion et la limitation des tentatives ;
 - la conservation des cochages lors d’une modification des textes ;
 - les couleurs, liens et droits de chaque participant ;
 - le cochage/décochage transactionnel, l’idempotence des doublons et les resets ;
@@ -188,6 +193,7 @@ src/
   app.js                 Configuration Express et middlewares
   server.js              Démarrage et arrêt propre
   config.js              Validation de l’environnement
+  admin-auth.js          Mot de passe admin et sessions en mémoire
   db.js                  Schéma et initialisation SQLite
   game-service.js        Règles métier et transactions
   routes/                Administration et participants
@@ -202,10 +208,10 @@ AGENTS.md                Conventions du dépôt
 ## Sécurité et limites
 
 - Une URL personnelle est un **identifiant bearer** : toute personne qui la possède peut jouer avec cette identité. Transmettez-la uniquement à son destinataire.
-- L’URL organisateur est également secrète. Elle peut apparaître dans les journaux du reverse proxy ou l’historique du navigateur ; protégez ces accès et utilisez HTTPS.
+- Le mot de passe admin doit rester uniquement dans `ADMIN_PASSWORD` et ne doit pas être commité. Le cookie de session est également un identifiant bearer : utilisez HTTPS et protégez les accès au navigateur administrateur.
 - Les jetons participants ne sont jamais inclus dans l’état JSON public.
 - Les archives ne stockent aucun jeton en clair : seuls des hashes SHA-256 sont utilisés pour retrouver les liens en lecture seule.
 - `Referrer-Policy: same-origin` empêche la fuite des URL secrètes vers les sites tiers tout en permettant les formulaires POST same-origin dans Chrome.
-- Lorsqu’il est présent, `Origin` doit correspondre exactement à `BASE_URL` (schéma, hôte et port). Les clients non navigateur sans `Origin` restent acceptés, mais le jeton du lien est toujours vérifié.
+- Lorsqu’il est présent, `Origin` doit correspondre exactement à `BASE_URL` (schéma, hôte et port). Les clients non navigateur sans `Origin` restent acceptés, mais la session admin ou le jeton participant est toujours vérifié.
 - Prévoyez une seule instance Node par base SQLite. Pour une installation multi-réplicas, il faudra migrer vers une base client/serveur.
 - Sauvegardez le volume `/data`. Pour une copie fichier cohérente, arrêtez l’application ou utilisez un outil de backup SQLite ; une copie à chaud doit aussi tenir compte des fichiers WAL/SHM.

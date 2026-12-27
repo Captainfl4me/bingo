@@ -1,0 +1,19 @@
+<%- include('partials/header', { title, script }) %>
+
+<section class="panel login-panel" aria-labelledby="login-heading">
+  <p class="eyebrow">Espace organisateur</p>
+  <h1 id="login-heading">Connexion administrateur</h1>
+  <p>Saisissez le mot de passe organisateur pour gérer la grille et consulter les archives.</p>
+
+  <% if (notice) { %><div class="notice" role="status"><%= notice %></div><% } %>
+  <% if (error) { %><div class="form-error" role="alert"><%= error %></div><% } %>
+
+  <form method="post" action="/admin/login">
+    <label for="admin-password">Mot de passe</label>
+    <input id="admin-password" name="password" type="password" required autocomplete="current-password" autofocus>
+    <button type="submit">Se connecter</button>
+  </form>
+  <p class="form-hint">La session expire après 12 heures ou lors d’un redémarrage du serveur.</p>
+</section>
+
+<%- include('partials/footer') %>

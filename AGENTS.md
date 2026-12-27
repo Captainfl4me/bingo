@@ -40,7 +40,7 @@ Dans un environnement sans Node local, les mêmes commandes peuvent être exécu
 
 ## Sécurité et exploitation
 
-- `ADMIN_TOKEN` doit faire au moins 32 caractères en production ; `BASE_URL` est l’origine publique HTTPS (HTTP uniquement sur le loopback pour les tests locaux).
+- `ADMIN_PASSWORD` est obligatoire et doit faire au moins 12 caractères en production ; il ne se modifie pas dans l’UI. L’admin utilise `/admin/login` et une session aléatoire en mémoire de 12 heures, avec cookie `HttpOnly`, `SameSite=Strict` et `Secure` en production HTTPS. Une déconnexion, une expiration ou un redémarrage révoque la session. `BASE_URL` est l’origine publique HTTPS (HTTP uniquement sur le loopback pour les tests locaux).
 - Les URL secrètes sont des identifiants bearer : HTTPS est obligatoire sur Internet et les journaux du reverse proxy peuvent les contenir.
 - Ne pas désactiver Helmet, la validation d’origine ou les requêtes paramétrées.
 - Conserver `Referrer-Policy: same-origin` : `no-referrer` provoque `Origin: null` sur les formulaires POST de Chrome, tandis que `same-origin` ne divulgue les URL secrètes à aucun site tiers.

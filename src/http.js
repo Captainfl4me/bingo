@@ -7,7 +7,7 @@ function wantsJson(req) {
   return (req.get('accept') || '').includes('application/json');
 }
 
-function safeTokenEqual(received, expected) {
+function safeSecretEqual(received, expected) {
   const receivedHash = createHash('sha256').update(received).digest();
   const expectedHash = createHash('sha256').update(expected).digest();
   return timingSafeEqual(receivedHash, expectedHash);
@@ -43,4 +43,4 @@ function sameOriginOnly(expectedOrigin) {
   };
 }
 
-module.exports = { wantsJson, safeTokenEqual, sameOriginOnly };
+module.exports = { wantsJson, safeSecretEqual, sameOriginOnly };

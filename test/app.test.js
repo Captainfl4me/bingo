@@ -4,9 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
 const {
-  ADMIN_TOKEN,
+  ADMIN_PASSWORD,
   makeLabels,
   createTestContext,
+  adminClient,
   addParticipantViaAdmin,
 } = require('./helpers');
 const { DEFAULT_TITLE } = require('../src/defaults');
@@ -23,7 +24,8 @@ test('les pages publiques, les assets et les en-têtes de sécurité répondent 
   const context = createTestContext(t);
   const home = await request(context.app).get('/').expect(200);
   assert.match(home.text, /Une grille commune/);
-  assert.equal(home.text.includes(ADMIN_TOKEN), false);
+  assert.match(home.text, /href="\/admin"/);
+  assert.equal(home.text.includes(ADMIN_PASSWORD), false);
   assert.match(home.headers['content-security-policy'], /default-src 'self'/);
   assert.equal(home.headers['referrer-policy'], 'same-origin');
   assert.match(home.text, /<meta name="referrer" content="same-origin">/);
@@ -36,32 +38,37 @@ test('les pages publiques, les assets et les en-têtes de sécurité répondent 
   await request(context.app).get('/css/app.css').expect('Content-Type', /text\/css/).expect(200);
   await request(context.app).get('/js/participant.js').expect('Content-Type', /javascript/).expect(200);
 
-  await request(context.app).get('/admin/mauvais-token').expect(404);
-  const admin = await request(context.app).get(context.adminPath).expect(200);
+  const login = await request(context.app).get('/admin/login').expect(200);
+  assert.match(login.text, /name="password"/);
+  await request(context.app).get(context.adminPath).expect(302).expect('Location', '/admin/login');
+  const adminSession = await adminClient(context);
+  const admin = await adminSession.get(context.adminPath).expect(200);
   assert.equal((admin.text.match(/name="labels"/g) || []).length, 25);
+  await adminSession.get('/admin/mauvais-token').expect(404);
   assert.equal(context.errors.length, 0);
 });
 
 test('le formulaire organisateur met à jour la grille et refuse une grille incomplète', async (t) => {
   const context = createTestContext(t);
-  const response = await request(context.app)
+  const adminSession = await adminClient(context);
+  const response = await adminSession
     .post(`${context.adminPath}/grid`)
     .type('form')
     .send({ title: 'Soirée jeux', labels: makeLabels('Défi') })
     .expect(303);
   assert.match(response.headers.location, /notice=grid-updated/);
 
-  const admin = await request(context.app).get(response.headers.location).expect(200);
+  const admin = await adminSession.get(response.headers.location).expect(200);
   assert.match(admin.text, /Soirée jeux/);
   assert.match(admin.text, /Défi 1/);
   assert.match(admin.text, /La grille a été mise à jour/);
 
-  await request(context.app)
+  await adminSession
     .post(`${context.adminPath}/grid`)
     .type('form')
     .send({ title: 'Invalide', labels: makeLabels().slice(1) })
     .expect(400);
-  await request(context.app).post(`${context.adminPath}/grid`).expect(400);
+  await adminSession.post(`${context.adminPath}/grid`).expect(400);
   assert.equal(context.service.getGame().title, 'Soirée jeux');
   assert.equal(context.service.getPublicState().cells[0].label, 'Défi 1');
   assert.equal(context.errors.length, 0);
@@ -72,7 +79,8 @@ test('les liens organisateur sont complets mais les pages participants ne divulg
   const alice = await addParticipantViaAdmin(context, 'Alice');
   const bob = await addParticipantViaAdmin(context, 'Bob');
 
-  const admin = await request(context.app).get(context.adminPath).expect(200);
+  const adminSession = await adminClient(context);
+  const admin = await adminSession.get(context.adminPath).expect(200);
   assert.equal(admin.text.includes(`https://bingo.test/p/${alice.token}`), true);
   assert.equal(admin.text.includes(`https://bingo.test/p/${bob.token}`), true);
 
@@ -81,7 +89,7 @@ test('les liens organisateur sont complets mais les pages participants ne divulg
   assert.match(alicePage.text, /Bob/);
   assert.equal(alicePage.text.includes(alice.token), true);
   assert.equal(alicePage.text.includes(bob.token), false);
-  assert.equal(alicePage.text.includes(ADMIN_TOKEN), false);
+  assert.equal(alicePage.text.includes(ADMIN_PASSWORD), false);
   assert.equal((alicePage.text.match(/data-cell-form/g) || []).length, 25);
   assert.match(alicePage.text, /<h1 data-game-title>Bingo partagé<\/h1>/);
   assert.match(alicePage.text, /<html lang="fr" data-theme="light">/);
@@ -156,35 +164,37 @@ test('le formulaire HTML sans JavaScript redirige et affiche le nouvel état', a
 
 test('les routes de reset et de suppression appliquent les cascades attendues', async (t) => {
   const context = createTestContext(t);
+  const adminSession = await adminClient(context);
   const alice = await addParticipantViaAdmin(context, 'Alice');
   const cellId = context.service.getPublicState().cells[0].id;
   await markRequest(context.app, alice, cellId).expect(200);
 
-  await request(context.app).post(`${context.adminPath}/reset-marks`).expect(303);
+  await adminSession.post(`${context.adminPath}/reset-marks`).expect(303);
   assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM marks').get().count, 0);
   assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM participants').get().count, 1);
 
   await markRequest(context.app, alice, cellId).expect(200);
-  await request(context.app).post(`${context.adminPath}/participants/${alice.id}/delete`).expect(303);
+  await adminSession.post(`${context.adminPath}/participants/${alice.id}/delete`).expect(303);
   assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM participants').get().count, 0);
   assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM marks').get().count, 0);
   await request(context.app).get(`/p/${alice.token}`).expect(404);
 
-  await request(context.app)
+  await adminSession
     .post(`${context.adminPath}/grid`)
     .type('form')
     .send({ title: 'Temporaire', labels: makeLabels('Temporaire') })
     .expect(303);
-  await request(context.app).post(`${context.adminPath}/reset-game`).expect(303);
+  await adminSession.post(`${context.adminPath}/reset-game`).expect(303);
   assert.equal(context.service.getGame().title, DEFAULT_TITLE);
   assert.equal(context.service.getPublicState().cells[0].label, 'Faire connaissance');
 });
 
 test('les contenus sont échappés et les requêtes intersite sont refusées', async (t) => {
   const context = createTestContext(t);
+  const adminSession = await adminClient(context);
   const labels = makeLabels('Sûr');
   labels[0] = '<img src=x onerror=alert(1)>';
-  await request(context.app)
+  await adminSession
     .post(`${context.adminPath}/grid`)
     .type('form')
     .send({ title: 'Sécurité', labels })

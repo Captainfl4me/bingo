@@ -28,10 +28,13 @@ function parseBaseUrl(value, port) {
 function loadConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV || 'development';
   const port = parsePort(env.PORT);
-  const adminToken = env.ADMIN_TOKEN || 'dev-admin-token-change-me';
+  const adminPassword = env.ADMIN_PASSWORD || 'dev-admin-password-change-me';
 
-  if (nodeEnv === 'production' && adminToken.length < 32) {
-    throw new Error('ADMIN_TOKEN doit contenir au moins 32 caractères en production.');
+  if (nodeEnv === 'production' && !env.ADMIN_PASSWORD) {
+    throw new Error('ADMIN_PASSWORD doit être défini en production.');
+  }
+  if (nodeEnv === 'production' && adminPassword.length < 12) {
+    throw new Error('ADMIN_PASSWORD doit contenir au moins 12 caractères en production.');
   }
 
   const baseUrl = parseBaseUrl(env.BASE_URL, port);
@@ -52,7 +55,7 @@ function loadConfig(env = process.env) {
     isProduction: nodeEnv === 'production',
     port,
     baseUrl,
-    adminToken,
+    adminPassword,
     dataDir: path.resolve(env.DATA_DIR || path.join(process.cwd(), 'data')),
     trustProxy,
   };

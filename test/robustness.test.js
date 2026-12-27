@@ -3,12 +3,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
-const { createTestContext, addParticipantViaAdmin } = require('./helpers');
+const { createTestContext, adminClient, addParticipantViaAdmin } = require('./helpers');
 
 test('les notices inconnues ou héritées sont ignorées', async (t) => {
   const context = createTestContext(t);
+  const admin = await adminClient(context);
   for (const notice of ['constructor', '__proto__', 'inconnue']) {
-    const response = await request(context.app)
+    const response = await admin
       .get(`${context.adminPath}?notice=${notice}`)
       .expect(200);
     assert.equal(response.text.includes('class="notice"'), false);
