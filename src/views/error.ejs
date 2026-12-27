@@ -1,0 +1,10 @@
+<%- include('partials/header', { title, script }) %>
+
+<section class="error-page">
+  <p class="error-page__code"><%= status %></p>
+  <h1><%= title %></h1>
+  <p><%= message %></p>
+  <a href="/" role="button">Retour à l’accueil</a>
+</section>
+
+<%- include('partials/footer') %>

@@ -1,0 +1,102 @@
+<%- include('partials/header', { title, script }) %>
+
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">Espace organisateur</p>
+    <h1>Administration</h1>
+    <p>Préparez la grille, distribuez les liens et gardez une vue sur la partie.</p>
+  </div>
+  <span class="version-badge">Version <%= state.version %></span>
+</div>
+
+<% if (notice) { %><div class="notice" role="status"><%= notice %></div><% } %>
+
+<section class="panel" aria-labelledby="grid-heading">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">Étape 1</p>
+      <h2 id="grid-heading">La grille partagée</h2>
+    </div>
+    <span class="counter">25 cases</span>
+  </div>
+  <form method="post" action="<%= basePath %>/grid">
+    <label for="game-title">Titre de la partie</label>
+    <input id="game-title" name="title" type="text" value="<%= state.title %>" required maxlength="80" autocomplete="off">
+
+    <fieldset class="grid-editor">
+      <legend>Libellés des cases</legend>
+      <div class="grid-editor__fields">
+        <% state.cells.forEach((cell) => { %>
+          <label class="grid-editor__field" for="cell-<%= cell.id %>">
+            <span>Case <%= cell.position %></span>
+            <input id="cell-<%= cell.id %>" name="labels" type="text" value="<%= cell.label %>" required maxlength="120" autocomplete="off">
+          </label>
+        <% }) %>
+      </div>
+    </fieldset>
+    <button type="submit">Enregistrer la grille</button>
+    <p class="form-hint">Modifier les textes conserve les participants et leurs cochages.</p>
+  </form>
+</section>
+
+<section class="panel" aria-labelledby="participants-heading">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">Étape 2</p>
+      <h2 id="participants-heading">Les participants</h2>
+    </div>
+    <span class="counter"><%= participants.length %> <% if (participants.length > 1) { %>joueurs<% } else { %>joueur<% } %></span>
+  </div>
+
+  <form class="inline-form" method="post" action="<%= basePath %>/participants">
+    <div>
+      <label for="participant-name">Nom du participant <span class="muted">(facultatif)</span></label>
+      <input id="participant-name" name="name" type="text" maxlength="40" placeholder="Ex. Camille" autocomplete="off">
+    </div>
+    <button type="submit">Ajouter un participant</button>
+  </form>
+
+  <% if (participants.length === 0) { %>
+    <p class="empty-state">Ajoutez une première personne pour générer son lien et sa couleur.</p>
+  <% } else { %>
+    <div class="participant-list">
+      <% participants.forEach((participant) => { %>
+        <article class="participant-row">
+          <span class="avatar" style="--avatar-color: <%= participant.color %>; --avatar-text: <%= participant.textColor %>" aria-hidden="true"><%= participant.initial %></span>
+          <div class="participant-row__identity">
+            <strong><%= participant.name %></strong>
+            <small>Joueur <%= participant.participantNumber %></small>
+          </div>
+          <div class="participant-row__link">
+            <label class="sr-only" for="link-<%= participant.id %>">Lien personnel de <%= participant.name %></label>
+            <input id="link-<%= participant.id %>" type="text" value="<%= participant.url %>" readonly data-copy-input>
+            <button type="button" class="secondary outline" data-copy-target="link-<%= participant.id %>">Copier</button>
+          </div>
+          <form method="post" action="<%= basePath %>/participants/<%= participant.id %>/delete" data-confirm="Supprimer <%= participant.name %> et tous ses cochages ?">
+            <button type="submit" class="secondary outline danger-button">Supprimer</button>
+          </form>
+        </article>
+      <% }) %>
+    </div>
+    <button type="button" class="secondary outline copy-all" data-copy-all>Copier tous les liens</button>
+    <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>
+  <% } %>
+</section>
+
+<section class="panel danger-zone" aria-labelledby="danger-heading">
+  <div>
+    <p class="eyebrow">Actions sensibles</p>
+    <h2 id="danger-heading">Réinitialiser la partie</h2>
+    <p>Ces actions sont appliquées immédiatement à la grille partagée.</p>
+  </div>
+  <div class="danger-zone__actions">
+    <form method="post" action="<%= basePath %>/reset-marks" data-confirm="Effacer tous les cochages ? La grille et les participants seront conservés.">
+      <button type="submit" class="secondary outline">Effacer les cochages</button>
+    </form>
+    <form method="post" action="<%= basePath %>/reset-game" data-confirm="Tout réinitialiser ? Les participants, les liens et les cochages seront supprimés, et les textes d’exemple restaurés.">
+      <button type="submit" class="danger-button">Tout réinitialiser</button>
+    </form>
+  </div>
+</section>
+
+<%- include('partials/footer') %>

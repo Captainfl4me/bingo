@@ -1,0 +1,62 @@
+<%- include('partials/header', { title, script }) %>
+
+<div class="game-heading">
+  <div>
+    <p class="eyebrow">Grille partagée</p>
+    <h1 data-game-title><%= state.title %></h1>
+    <p>Cliquez sur une case pour ajouter ou retirer votre couleur.</p>
+  </div>
+  <div class="current-player">
+    <span class="avatar" style="--avatar-color: <%= participant.color %>; --avatar-text: <%= participant.textColor %>" aria-hidden="true"><%= participant.initial %></span>
+    <div><small>Vous jouez en tant que</small><strong><%= participant.name %></strong></div>
+  </div>
+</div>
+
+<section id="game" data-game data-state-url="/p/<%= token %>/state" data-version="<%= state.version %>" data-participant-id="<%= participant.id %>" aria-label="Grille de bingo interactive">
+  <div class="game-toolbar">
+    <p class="sync-status" id="sync-status" role="status" aria-live="polite"><span class="sync-status__dot" aria-hidden="true"></span><span data-sync-message>Synchronisation automatique active</span></p>
+    <button type="button" id="refresh-game" class="secondary outline js-only">Actualiser</button>
+  </div>
+
+  <noscript><p class="notice">JavaScript est désactivé : les cochages fonctionnent, mais rechargez la page pour voir les choix des autres.</p></noscript>
+
+  <ol class="bingo-grid">
+    <% state.cells.forEach((cell) => { const isOwn = cell.marks.some((mark) => mark.id === participant.id); %>
+      <li class="bingo-grid__item">
+        <form method="post" action="/p/<%= token %>/cells/<%= cell.id %>/mark" data-cell-form data-cell-id="<%= cell.id %>">
+          <input type="hidden" name="marked" value="<%= isOwn ? 'false' : 'true' %>">
+          <button type="submit" class="bingo-cell<%= isOwn ? ' is-own' : '' %>" style="--own-color: <%= participant.color %>" aria-pressed="<%= isOwn %>" aria-label="<%= cell.label %><%= isOwn ? ' — coché par vous' : '' %>" data-cell-button>
+            <span class="bingo-cell__top">
+              <span class="bingo-cell__number"><%= String(cell.position).padStart(2, '0') %></span>
+              <span class="bingo-cell__check" aria-hidden="true">✓</span>
+            </span>
+            <span class="bingo-cell__label" title="<%= cell.label %>" data-cell-label><%= cell.label %></span>
+            <span class="bingo-cell__marks" data-cell-marks>
+              <% cell.marks.forEach((mark) => { %>
+                <span class="player-mark" style="--mark-color: <%= mark.color %>; --mark-text: <%= mark.textColor %>" title="<%= mark.name %>" role="img" aria-label="Coché par <%= mark.name %>"><%= mark.initial %></span>
+              <% }) %>
+            </span>
+          </button>
+        </form>
+      </li>
+    <% }) %>
+  </ol>
+
+  <section class="legend-panel" aria-labelledby="players-heading">
+    <div class="section-heading">
+      <h2 id="players-heading">Les couleurs en jeu</h2>
+      <span class="counter" data-participant-count><%= state.participants.length %></span>
+    </div>
+    <ul class="player-legend" data-player-legend>
+      <% state.participants.forEach((player) => { %>
+        <li class="player-legend__item<%= player.id === participant.id ? ' is-current' : '' %>">
+          <span class="player-mark" style="--mark-color: <%= player.color %>; --mark-text: <%= player.textColor %>" aria-hidden="true"><%= player.initial %></span>
+          <span><%= player.name %></span>
+          <% if (player.id === participant.id) { %><small>Vous</small><% } %>
+        </li>
+      <% }) %>
+    </ul>
+  </section>
+</section>
+
+<%- include('partials/footer') %>

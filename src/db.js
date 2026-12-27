@@ -1,0 +1,69 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const Database = require('better-sqlite3');
+const { DEFAULT_TITLE, DEFAULT_CELL_LABELS } = require('./defaults');
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS game_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 80),
+    version INTEGER NOT NULL DEFAULT 1,
+    next_participant_number INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS cells (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    position INTEGER NOT NULL UNIQUE CHECK (position BETWEEN 1 AND 25),
+    label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 120)
+  );
+
+  CREATE TABLE IF NOT EXISTS participants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    participant_number INTEGER NOT NULL UNIQUE,
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+    color TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS marks (
+    participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    cell_id INTEGER NOT NULL REFERENCES cells(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (participant_id, cell_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_marks_cell_id ON marks(cell_id);
+  CREATE INDEX IF NOT EXISTS idx_participants_token ON participants(token);
+`;
+
+function openDatabase(dataDir) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const db = new Database(path.join(dataDir, 'bingo.db'));
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+  db.pragma('synchronous = NORMAL');
+  db.exec(SCHEMA);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO game_state (id, title)
+    VALUES (1, ?)
+  `).run(DEFAULT_TITLE);
+
+  const seed = db.transaction(() => {
+    const count = db.prepare('SELECT COUNT(*) AS count FROM cells').get().count;
+    if (count === 0) {
+      const insert = db.prepare('INSERT INTO cells (position, label) VALUES (?, ?)');
+      DEFAULT_CELL_LABELS.forEach((label, index) => insert.run(index + 1, label));
+    }
+  });
+  seed();
+
+  return db;
+}
+
+module.exports = { openDatabase };

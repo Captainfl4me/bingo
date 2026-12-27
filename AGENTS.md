@@ -1,0 +1,43 @@
+# Consignes pour les agents
+
+## Projet
+
+Bingo partagé est une application Node.js monolithique, rendue côté serveur, sans authentification des participants. Une partie active contient 25 cases, des participants avec lien secret et couleur, et leurs cochages.
+
+- Node.js 22, CommonJS, Express 5 et EJS.
+- SQLite avec `better-sqlite3` ; une seule instance d’application par base.
+- Pico CSS est servi localement depuis `node_modules`, avec `src/public/css/app.css` pour le thème.
+- JavaScript vanilla uniquement ; pas de framework frontend ni étape de build.
+- Docker expose le port 3000 et persiste `/data/bingo.db` dans un volume.
+
+## Commandes
+
+```bash
+npm ci
+npm run dev
+npm test
+npm run test:coverage
+docker compose up --build
+```
+
+Dans un environnement sans Node local, les mêmes commandes peuvent être exécutées dans `node:22-bookworm-slim` en montant le dépôt sur `/app`.
+
+## Conventions à préserver
+
+1. **Séparation des responsabilités** : les routes HTTP restent fines ; les règles et transactions sont dans `GameService`.
+2. **Échappement EJS** : utiliser `<%= ... %>` pour toute donnée utilisateur. Ne pas introduire de HTML brut ou de script inline.
+3. **Secret des liens** : ne jamais inclure les jetons des autres participants dans `getPublicState()`, une page participant ou une réponse JSON. Seule la vue organisateur authentifiée reçoit les liens.
+4. **Version de synchronisation** : toute mutation visible (grille, participant, cochage, reset) incrémente `game_state.version` dans la même transaction.
+5. **Cochages** : utiliser `setMark()` avec l’état souhaité `marked=true|false`, une transaction immédiate et la clé primaire `(participant_id, cell_id)`. Les doublons sont idempotents et n’incrémentent pas la version ; un participant ne peut modifier que ses propres marques.
+6. **Modification de la grille** : conserver les identifiants de cases par position afin de préserver les cochages lors d’un changement de libellé.
+7. **Style** : conserver des libellés français, des formulaires POST avec repli sans JavaScript, des cibles tactiles et un affichage 5 colonnes sur mobile.
+8. **Tests** : utiliser des répertoires temporaires, jamais `data/` ou une base de production. Couvrir les régressions métier et HTTP lors de chaque changement de comportement.
+
+## Sécurité et exploitation
+
+- `ADMIN_TOKEN` doit faire au moins 32 caractères en production ; `BASE_URL` est l’origine publique HTTPS (HTTP uniquement sur le loopback pour les tests locaux).
+- Les URL secrètes sont des identifiants bearer : HTTPS est obligatoire sur Internet et les journaux du reverse proxy peuvent les contenir.
+- Ne pas désactiver Helmet, la validation d’origine ou les requêtes paramétrées.
+- Conserver `Referrer-Policy: same-origin` : `no-referrer` provoque `Origin: null` sur les formulaires POST de Chrome, tandis que `same-origin` ne divulgue les URL secrètes à aucun site tiers.
+- Ne pas lancer plusieurs réplicas sur le même fichier SQLite.
+- Vérifier les tests, le parcours HTTP principal et le build Docker avant de considérer une évolution terminée.

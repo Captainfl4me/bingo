@@ -1,0 +1,61 @@
+'use strict';
+
+const path = require('node:path');
+
+function parsePort(value) {
+  const port = Number(value ?? 3000);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error('PORT doit être un entier compris entre 0 et 65535.');
+  }
+  return port;
+}
+
+function parseBaseUrl(value, port) {
+  let url;
+  try {
+    url = new URL(value || `http://localhost:${port}`);
+  } catch {
+    throw new Error('BASE_URL doit être une URL HTTP(S) valide.');
+  }
+
+  if (!['http:', 'https:'].includes(url.protocol) || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('BASE_URL doit être une origine HTTP(S), sans chemin, query string ni fragment.');
+  }
+
+  return url.origin;
+}
+
+function loadConfig(env = process.env) {
+  const nodeEnv = env.NODE_ENV || 'development';
+  const port = parsePort(env.PORT);
+  const adminToken = env.ADMIN_TOKEN || 'dev-admin-token-change-me';
+
+  if (nodeEnv === 'production' && adminToken.length < 32) {
+    throw new Error('ADMIN_TOKEN doit contenir au moins 32 caractères en production.');
+  }
+
+  const baseUrl = parseBaseUrl(env.BASE_URL, port);
+  if (nodeEnv === 'production' && baseUrl.startsWith('http:')) {
+    const hostname = new URL(baseUrl).hostname.replace(/^\[|\]$/g, '');
+    if (!['127.0.0.1', 'localhost', '::1'].includes(hostname)) {
+      throw new Error('BASE_URL doit utiliser HTTPS en production (HTTP est réservé au loopback local).');
+    }
+  }
+
+  let trustProxy = false;
+  if (env.TRUST_PROXY && env.TRUST_PROXY !== 'false') {
+    trustProxy = env.TRUST_PROXY === 'true' ? true : env.TRUST_PROXY;
+  }
+
+  return {
+    nodeEnv,
+    isProduction: nodeEnv === 'production',
+    port,
+    baseUrl,
+    adminToken,
+    dataDir: path.resolve(env.DATA_DIR || path.join(process.cwd(), 'data')),
+    trustProxy,
+  };
+}
+
+module.exports = { loadConfig, parseBaseUrl, parsePort };

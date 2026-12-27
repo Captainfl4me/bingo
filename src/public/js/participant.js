@@ -1,0 +1,209 @@
+'use strict';
+
+(() => {
+  document.documentElement.classList.add('js');
+  const game = document.querySelector('[data-game]');
+  if (!game) return;
+
+  const participantId = Number(game.dataset.participantId);
+  const stateUrl = game.dataset.stateUrl;
+  const status = document.querySelector('#sync-status');
+  const statusMessage = status.querySelector('[data-sync-message]');
+  const refreshButton = document.querySelector('#refresh-game');
+  const forms = [...game.querySelectorAll('[data-cell-form]')];
+  const lifetimeController = new AbortController();
+  let currentVersion = Number(game.dataset.version);
+  let refreshPromise = null;
+  let stopped = false;
+
+  function setStatus(message, isError = false) {
+    statusMessage.textContent = message;
+    status.classList.toggle('is-error', isError);
+  }
+
+  function stop(message) {
+    if (stopped) return;
+    stopped = true;
+    setStatus(message, true);
+    forms.forEach((form) => { form.querySelector('button').disabled = true; });
+    if (refreshButton) refreshButton.disabled = true;
+    lifetimeController.abort();
+  }
+
+  async function fetchWithTimeout(url, options = {}) {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    const abort = () => controller.abort();
+    if (lifetimeController.signal.aborted) {
+      controller.abort();
+    } else {
+      lifetimeController.signal.addEventListener('abort', abort, { once: true });
+    }
+
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      window.clearTimeout(timeout);
+      lifetimeController.signal.removeEventListener('abort', abort);
+    }
+  }
+
+  function createMark(player, withLabel = false) {
+    const mark = document.createElement('span');
+    mark.className = 'player-mark';
+    mark.style.setProperty('--mark-color', player.color);
+    mark.style.setProperty('--mark-text', player.textColor);
+    mark.textContent = player.initial;
+    if (withLabel) {
+      mark.title = player.name;
+      mark.setAttribute('role', 'img');
+      mark.setAttribute('aria-label', `Coché par ${player.name}`);
+    } else {
+      mark.setAttribute('aria-hidden', 'true');
+    }
+    return mark;
+  }
+
+  function createLegendItem(player) {
+    const item = document.createElement('li');
+    item.className = 'player-legend__item';
+    item.classList.toggle('is-current', player.id === participantId);
+    item.append(createMark(player));
+
+    const name = document.createElement('span');
+    name.textContent = player.name;
+    item.append(name);
+
+    if (player.id === participantId) {
+      const you = document.createElement('small');
+      you.textContent = 'Vous';
+      item.append(you);
+    }
+    return item;
+  }
+
+  function renderState(state) {
+    if (stopped || !state || state.version < currentVersion) return;
+
+    document.querySelector('[data-game-title]').textContent = state.title;
+    document.title = `${state.title} · Bingo partagé`;
+    for (const cell of state.cells) {
+      const form = game.querySelector(`[data-cell-form][data-cell-id="${cell.id}"]`);
+      if (!form) continue;
+      const button = form.querySelector('[data-cell-button]');
+      const isOwn = cell.marks.some((mark) => mark.id === participantId);
+      button.classList.toggle('is-own', isOwn);
+      button.setAttribute('aria-pressed', String(isOwn));
+      button.setAttribute('aria-label', `${cell.label}${isOwn ? ' — coché par vous' : ''}`);
+      form.querySelector('input[name="marked"]').value = String(!isOwn);
+
+      const label = form.querySelector('[data-cell-label]');
+      label.textContent = cell.label;
+      label.title = cell.label;
+      form.querySelector('[data-cell-marks]').replaceChildren(
+        ...cell.marks.map((player) => createMark(player, true)),
+      );
+    }
+
+    game.querySelector('[data-player-legend]').replaceChildren(
+      ...state.participants.map((player) => createLegendItem(player)),
+    );
+    game.querySelector('[data-participant-count]').textContent = String(state.participants.length);
+    currentVersion = state.version;
+    game.dataset.version = String(state.version);
+    setStatus('Grille à jour');
+  }
+
+  async function fetchState() {
+    const response = await fetchWithTimeout(stateUrl, {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (response.status === 404) {
+      stop('Ce lien participant n’est plus valide.');
+      throw new Error('Lien invalide');
+    }
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  async function refresh() {
+    if (refreshPromise || stopped) return refreshPromise;
+    refreshPromise = (async () => {
+      try {
+        const state = await fetchState();
+        if (stopped) return;
+        if (state.version > currentVersion) {
+          renderState(state);
+        } else {
+          setStatus('Grille à jour');
+        }
+      } catch (error) {
+        if (!stopped) {
+          setStatus('Connexion interrompue — nouvelle tentative…', true);
+        }
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+    return refreshPromise;
+  }
+
+  async function saveMark(form) {
+    if (stopped) return;
+    const button = form.querySelector('[data-cell-button]');
+    const marked = form.querySelector('input[name="marked"]').value === 'true';
+    button.disabled = true;
+    try {
+      const response = await fetchWithTimeout(form.action, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        },
+        body: new URLSearchParams({ marked: String(marked) }),
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const payload = await response.json().catch(() => null);
+      if (stopped) return;
+      if (response.status === 404) {
+        stop('Ce lien ou cette grille n’est plus valide.');
+        return;
+      }
+      if (!response.ok || !payload || !payload.ok) {
+        throw new Error(payload?.error?.message || 'Le cochage n’a pas pu être enregistré.');
+      }
+      renderState(payload.state);
+    } catch (error) {
+      if (!stopped) {
+        const message = error.name === 'AbortError'
+          ? 'Délai dépassé — réessayez.'
+          : error.message || 'Le cochage n’a pas pu être enregistré.';
+        setStatus(message, true);
+      }
+    } finally {
+      button.disabled = stopped;
+    }
+  }
+
+  forms.forEach((form) => {
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      saveMark(form);
+    });
+  });
+
+  if (refreshButton) {
+    refreshButton.addEventListener('click', refresh);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refresh();
+  });
+  window.setInterval(() => {
+    if (!document.hidden && !stopped) refresh();
+  }, 2500);
+})();

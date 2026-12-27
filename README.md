@@ -1,0 +1,172 @@
+# Bingo partagé
+
+Application web simple pour compléter une **grille de bingo 5 × 5 commune**. Chaque participant ouvre une URL personnelle, reçoit une couleur et peut cocher/décocher ses cases. Tous voient les couleurs des autres, sans créer de compte.
+
+## Fonctionnalités
+
+- 25 libellés personnalisables depuis une page organisateur.
+- Liens personnels longs et aléatoires, sans identifiant ni mot de passe.
+- Couleur automatique et persistante, avec initiale pour rester lisible sans distinguer uniquement les couleurs.
+- Cochage et décochage limité au participant connecté par son lien.
+- Synchronisation toutes les 2,5 secondes et après chaque action.
+- Formulaires POST utilisables sans JavaScript.
+- Interface responsive basée sur **Pico CSS**, servi localement.
+- Persistance SQLite et déploiement Docker non root.
+
+La détection automatique d’une ligne gagnante n’est pas incluse.
+
+## Stack
+
+- Node.js 22, Express 5, EJS
+- SQLite / `better-sqlite3`
+- Pico CSS 2 et JavaScript vanilla
+- Helmet et limitation de débit par lien secret
+- Tests `node:test` et Supertest
+
+## Démarrage local
+
+Prérequis : Node.js 22.12 ou supérieur.
+
+```bash
+npm ci
+npm run dev
+```
+
+En développement sans configuration, l’adresse organisateur est :
+
+```text
+http://localhost:3000/admin/dev-admin-token-change-me
+```
+
+Le serveur initialise 25 textes d’exemple. Dans la page organisateur :
+
+1. modifiez le titre et les libellés, puis enregistrez ;
+2. ajoutez les participants (le nom est facultatif) ;
+3. copiez chaque lien personnel ou tous les liens d’un coup ;
+4. transmettez uniquement le lien correspondant à chaque personne.
+
+Pour une configuration locale persistante :
+
+```bash
+cp .env.example .env
+# Adaptez BASE_URL, ADMIN_TOKEN, puis chargez le fichier dans votre shell :
+set -a
+. ./.env
+set +a
+DATA_DIR=./data npm run dev
+```
+
+`DATA_DIR` vaut `./data` par défaut hors Docker. Ne commitez ni `.env` ni `data/`.
+
+## Docker
+
+### Configuration
+
+```bash
+cp .env.example .env
+# Générez le secret organisateur :
+openssl rand -hex 32
+```
+
+Dans `.env`, renseignez au minimum :
+
+```dotenv
+BASE_URL=https://bingo.votre-domaine.fr
+ADMIN_TOKEN=collez-ici-les-64-caracteres-generes
+TRUST_PROXY=false
+```
+
+`BASE_URL` doit être une origine HTTP(S), sans chemin. C’est elle qui est utilisée dans les liens copiés aux participants et comme origine attendue pour les POST. En production, HTTPS est obligatoire, sauf pour les tests sur `localhost`, `127.0.0.1` ou `::1`.
+
+### Build et lancement
+
+```bash
+docker compose up --build -d
+docker compose ps
+docker compose logs -f bingo
+```
+
+Le fichier `compose.yaml` est un exemple pour un reverse proxy installé sur l’hôte. Il publie uniquement `127.0.0.1:3000` et conserve la base dans le volume nommé `bingo-data`.
+
+Si votre reverse proxy est également un container, supprimez la section `ports`, attachez les deux services au même réseau Docker et utilisez `http://bingo:3000` comme cible du proxy.
+
+Arrêt :
+
+```bash
+docker compose down
+```
+
+N’ajoutez pas l’option `-v` à `down` si vous voulez conserver la partie : cela supprimerait le volume.
+
+### Reverse proxy Nginx
+
+Exemple de `location` à adapter à votre configuration existante :
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+Aucune configuration particulière de buffering n’est nécessaire : la synchronisation utilise de courtes requêtes JSON, pas de WebSocket ni de SSE. Terminez HTTPS sur le reverse proxy et redirigez HTTP vers HTTPS.
+
+`TRUST_PROXY` peut rester à `false`, car les limites de débit sont calculées par jeton et non par IP. Si vous avez besoin qu’Express connaisse l’IP ou le protocole d’origine, indiquez l’IP ou le réseau précis de votre proxy plutôt que de faire aveuglément confiance à toutes les adresses.
+
+## Configuration
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `PORT` | `3000` | Port HTTP interne |
+| `BASE_URL` | `http://localhost:PORT` | Origine publique des liens ; HTTPS exigé en production sauf loopback local |
+| `ADMIN_TOKEN` | valeur de développement | Secret de l’URL `/admin/<token>` ; 32 caractères minimum en production |
+| `DATA_DIR` | `./data`, ou `/data` dans Docker | Dossier du fichier `bingo.db` |
+| `TRUST_PROXY` | `false` | Proxy de confiance Express (`true`, IP, réseau ou `false`) |
+| `NODE_ENV` | `development` | Active les réglages de production avec `production` |
+
+## Tests
+
+```bash
+npm test
+npm run test:coverage
+```
+
+Les tests utilisent des bases SQLite temporaires et couvrent notamment :
+
+- les 25 cases et la validation des libellés ;
+- la conservation des cochages lors d’une modification des textes ;
+- les couleurs, liens et droits de chaque participant ;
+- le cochage/décochage transactionnel, l’idempotence des doublons et les resets ;
+- la persistance après réouverture de la base ;
+- les réponses HTML/JSON, l’absence de fuite de jetons et des codes internes ;
+- les origines HTTP/HTTPS, les requêtes intersite et les en-têtes de sécurité.
+
+## Structure
+
+```text
+src/
+  app.js                 Configuration Express et middlewares
+  server.js              Démarrage et arrêt propre
+  config.js              Validation de l’environnement
+  db.js                  Schéma et initialisation SQLite
+  game-service.js        Règles métier et transactions
+  routes/                Administration et participants
+  views/                 Pages et partiels EJS
+  public/                Thème et JavaScript client
+test/                    Tests métier et HTTP
+Dockerfile               Image de production non root
+compose.yaml             Exemple de déploiement
+AGENTS.md                Conventions du dépôt
+```
+
+## Sécurité et limites
+
+- Une URL personnelle est un **identifiant bearer** : toute personne qui la possède peut jouer avec cette identité. Transmettez-la uniquement à son destinataire.
+- L’URL organisateur est également secrète. Elle peut apparaître dans les journaux du reverse proxy ou l’historique du navigateur ; protégez ces accès et utilisez HTTPS.
+- Les jetons participants ne sont jamais inclus dans l’état JSON public.
+- `Referrer-Policy: same-origin` empêche la fuite des URL secrètes vers les sites tiers tout en permettant les formulaires POST same-origin dans Chrome.
+- Lorsqu’il est présent, `Origin` doit correspondre exactement à `BASE_URL` (schéma, hôte et port). Les clients non navigateur sans `Origin` restent acceptés, mais le jeton du lien est toujours vérifié.
+- Prévoyez une seule instance Node par base SQLite. Pour une installation multi-réplicas, il faudra migrer vers une base client/serveur.
+- Sauvegardez le volume `/data`. Pour une copie fichier cohérente, arrêtez l’application ou utilisez un outil de backup SQLite ; une copie à chaud doit aussi tenir compte des fichiers WAL/SHM.

@@ -1,0 +1,44 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadConfig, parseBaseUrl, parsePort } = require('../src/config');
+const { colorForIndex, contrastText } = require('../src/colors');
+
+test('la configuration valide le port et refuse les chemins dans BASE_URL', () => {
+  assert.equal(parsePort('3000'), 3000);
+  assert.equal(parsePort('0'), 0);
+  assert.throws(() => parsePort('abc'), /PORT/);
+  assert.throws(() => parsePort('70000'), /PORT/);
+  assert.equal(parseBaseUrl('https://bingo.test/', 3000), 'https://bingo.test');
+  assert.throws(() => parseBaseUrl('https://bingo.test/bingo', 3000), /BASE_URL/);
+  assert.throws(() => parseBaseUrl('ftp://bingo.test', 3000), /BASE_URL/);
+});
+
+test('la production exige un secret organisateur suffisamment long', () => {
+  assert.throws(() => loadConfig({ NODE_ENV: 'production', ADMIN_TOKEN: 'court' }), /32 caractères/);
+  const config = loadConfig({
+    NODE_ENV: 'production',
+    ADMIN_TOKEN: 'x'.repeat(32),
+    BASE_URL: 'https://bingo.test',
+    TRUST_PROXY: 'false',
+  });
+  assert.equal(config.isProduction, true);
+  assert.equal(config.trustProxy, false);
+});
+
+test('la production impose HTTPS sauf pour un test local en loopback', () => {
+  const base = { NODE_ENV: 'production', ADMIN_TOKEN: 'x'.repeat(32) };
+  assert.throws(() => loadConfig({ ...base, BASE_URL: 'http://bingo.test' }), /HTTPS/);
+  const local = loadConfig({ ...base, BASE_URL: 'http://127.0.0.1:3100' });
+  assert.equal(local.baseUrl, 'http://127.0.0.1:3100');
+});
+
+test('les couleurs générées restent des couleurs hex avec un texte contrasté', () => {
+  for (const index of [0, 11, 12, 30, 100]) {
+    const color = colorForIndex(index);
+    assert.match(color, /^#[0-9A-F]{6}$/);
+    assert.match(contrastText(color), /^#[0-9A-F]{6}$/);
+  }
+  assert.notEqual(colorForIndex(12), colorForIndex(13));
+});

@@ -1,0 +1,47 @@
+<%- include('partials/header', { title, script }) %>
+
+<section class="hero">
+  <div class="hero__content">
+    <p class="eyebrow">Le bingo, simplement</p>
+    <h1>Une grille commune.<br><span>Une couleur par joueur.</span></h1>
+    <p class="lead">Ouvrez votre lien personnel, découvrez la grille et cochez les cases qui vous correspondent. Les choix de tout le monde apparaissent au même endroit.</p>
+    <p class="hero__hint"><strong>Pas de compte à créer.</strong> Votre lien est votre accès.</p>
+  </div>
+  <div class="hero__preview" aria-hidden="true">
+    <div class="preview-grid">
+      <% for (let position = 1; position <= 25; position += 1) { %>
+        <span class="preview-cell<%= [3, 7, 8, 13, 18, 21].includes(position) ? ' is-marked' : '' %>"><%= position %></span>
+      <% } %>
+    </div>
+    <div class="preview-legend">
+      <span><i class="preview-dot preview-dot--blue"></i>Vous</span>
+      <span><i class="preview-dot preview-dot--coral"></i>Les autres</span>
+      <span class="preview-live">En direct</span>
+    </div>
+  </div>
+</section>
+
+<section class="feature-grid" aria-label="Fonctionnement">
+  <article class="card feature-card">
+    <span class="feature-card__number">01</span>
+    <h2>Ouvrez votre lien</h2>
+    <p>Chaque participant reçoit une URL privée, sur ordinateur comme sur téléphone.</p>
+  </article>
+  <article class="card feature-card">
+    <span class="feature-card__number">02</span>
+    <h2>Cochez à votre couleur</h2>
+    <p>Vos cases sont identifiées par votre couleur et restent modifiables.</p>
+  </article>
+  <article class="card feature-card">
+    <span class="feature-card__number">03</span>
+    <h2>Voyez tout le monde</h2>
+    <p>La grille partagée se met à jour automatiquement avec les choix des autres.</p>
+  </article>
+</section>
+
+<aside class="organizer-hint">
+  <strong>Vous êtes organisateur ?</strong>
+  <span>Utilisez votre URL d’administration privée pour modifier la grille et distribuer les liens.</span>
+</aside>
+
+<%- include('partials/footer') %>

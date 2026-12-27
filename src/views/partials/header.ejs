@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Une grille de bingo collaborative, sans compte, avec une couleur par participant.">
+  <meta name="referrer" content="same-origin">
+  <title><%= title %> · Bingo partagé</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/pico/pico.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <% if (script) { %><script src="<%= script %>" defer></script><% } %>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Aller au contenu</a>
+  <header class="site-header">
+    <div class="container site-header__inner">
+      <a href="/" class="brand" aria-label="Bingo partagé, accueil">
+        <span class="brand__icon" aria-hidden="true">B</span>
+        <span>Bingo <strong>partagé</strong></span>
+      </a>
+      <span class="brand__tag">Une grille. Tous les joueurs.</span>
+    </div>
+  </header>
+  <main id="main-content" class="container page-content">

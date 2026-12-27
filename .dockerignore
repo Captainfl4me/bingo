@@ -1,0 +1,11 @@
+node_modules
+data
+.env
+.git
+.gitignore
+coverage
+test
+test-results
+playwright-report
+*.log
+.DS_Store
