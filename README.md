@@ -1,5 +1,7 @@
 # Bingo partagé
 
+[![CI](https://github.com/Captainfl4me/bingo/actions/workflows/ci.yml/badge.svg)](https://github.com/Captainfl4me/bingo/actions/workflows/ci.yml)
+
 Application web simple pour compléter une **grille de bingo 5 × 5 commune**. Chaque participant ouvre une URL personnelle, reçoit une couleur et peut cocher/décocher ses cases. Tous voient les couleurs des autres, sans créer de compte.
 
 ## Fonctionnalités
@@ -98,6 +100,19 @@ docker compose down
 
 N’ajoutez pas l’option `-v` à `down` si vous voulez conserver la partie : cela supprimerait le volume.
 
+### Publication sur GHCR
+
+Lors d’un push sur `main`, le job `docker-publish` construit l’image **après succès des tests unitaires** et la publie sur GitHub Container Registry avec deux tags :
+
+- `ghcr.io/captainfl4me/bingo:latest` ;
+- `ghcr.io/captainfl4me/bingo:sha-<hash-court>` pour identifier le commit exact.
+
+```bash
+docker pull ghcr.io/captainfl4me/bingo:latest
+```
+
+Le workflow utilise automatiquement `GITHUB_TOKEN` avec la permission `packages: write` : aucun token personnel n’est à stocker dans les secrets du dépôt. Le package peut être privé lors de sa première publication ; dans ce cas, connectez-vous avec `docker login ghcr.io` et un token ayant la permission `read:packages` avant de le télécharger.
+
 ### Reverse proxy Nginx
 
 Exemple de `location` à adapter à votre configuration existante :
@@ -132,6 +147,8 @@ Aucune configuration particulière de buffering n’est nécessaire : la synchro
 npm test
 npm run test:coverage
 ```
+
+Le workflow `.github/workflows/ci.yml` exécute `npm ci` puis `npm test` sur chaque push vers `main` et chaque pull request vers `main`. Sur un push vers `main`, la publication Docker attend explicitement la réussite du job `test`.
 
 Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 

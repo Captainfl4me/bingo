@@ -9,6 +9,7 @@ Bingo partagé est une application Node.js monolithique, rendue côté serveur, 
 - Pico CSS est servi localement depuis `node_modules`, avec `src/public/css/app.css` pour le thème.
 - JavaScript vanilla uniquement ; pas de framework frontend ni étape de build.
 - Docker expose le port 3000 et persiste `/data/bingo.db` dans un volume.
+- `.github/workflows/ci.yml` lance les tests sur `main` et les PR, puis publie sur GHCR après leur succès lors d’un push sur `main`.
 
 ## Commandes
 
