@@ -25,6 +25,75 @@ function parseBaseUrl(value, port) {
   return url.origin;
 }
 
+function parsePushAllowedOrigins(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error('PUSH_ALLOWED_ORIGINS doit contenir des origines HTTPS séparées par des virgules.');
+  }
+
+  const entries = value.split(',').map((entry) => entry.trim());
+  const origins = entries.map((entry) => {
+    const wildcard = /^https:\/\/\*\./i.test(entry);
+    if (entry.includes('*') && (!wildcard || entry.indexOf('*') !== entry.lastIndexOf('*'))) {
+      throw new Error('PUSH_ALLOWED_ORIGINS contient une origine invalide.');
+    }
+
+    let url;
+    try {
+      url = new URL(wildcard ? entry.replace(/^https:\/\/\*\./i, 'https://wildcard.') : entry);
+    } catch {
+      throw new Error('PUSH_ALLOWED_ORIGINS contient une origine invalide.');
+    }
+    if (
+      !entry
+      || url.protocol !== 'https:'
+      || url.pathname !== '/'
+      || url.search
+      || url.hash
+      || url.username
+      || url.password
+      || (wildcard && (
+        !url.hostname.startsWith('wildcard.')
+        || url.hostname.endsWith('.')
+        || url.hostname.length === 'wildcard.'.length
+      ))
+    ) {
+      throw new Error('PUSH_ALLOWED_ORIGINS exige des origines HTTPS sans chemin, query string ni fragment.');
+    }
+
+    if (wildcard) {
+      const suffix = url.hostname.slice('wildcard.'.length);
+      if (suffix.startsWith('.') || suffix.includes('..')) {
+        throw new Error('PUSH_ALLOWED_ORIGINS contient une origine invalide.');
+      }
+      return `https://*.${suffix}${url.port ? `:${url.port}` : ''}`;
+    }
+    return url.origin;
+  });
+  return [...new Set(origins)];
+}
+
+function parseVapidSubject(value, baseUrl) {
+  if (!value && new URL(baseUrl).protocol === 'http:') {
+    throw new Error('VAPID_SUBJECT doit être une URL HTTPS ou un contact mailto: explicite lorsque BASE_URL utilise HTTP.');
+  }
+
+  const subject = value || baseUrl;
+  let url;
+  try {
+    url = new URL(subject);
+  } catch {
+    throw new Error('VAPID_SUBJECT doit être une URL HTTPS ou une adresse mailto: valide.');
+  }
+  if (
+    !['https:', 'mailto:'].includes(url.protocol)
+    || (url.protocol === 'mailto:' && !url.pathname)
+  ) {
+    throw new Error('VAPID_SUBJECT doit être une URL HTTPS ou une adresse mailto: valide.');
+  }
+  return subject;
+}
+
 function loadConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV || 'development';
   const port = parsePort(env.PORT);
@@ -50,6 +119,18 @@ function loadConfig(env = process.env) {
     trustProxy = env.TRUST_PROXY === 'true' ? true : env.TRUST_PROXY;
   }
 
+  if (Boolean(env.VAPID_PUBLIC_KEY) !== Boolean(env.VAPID_PRIVATE_KEY)) {
+    throw new Error('VAPID_PUBLIC_KEY et VAPID_PRIVATE_KEY doivent être définis ensemble.');
+  }
+  const vapid = env.VAPID_PUBLIC_KEY
+    ? {
+      publicKey: env.VAPID_PUBLIC_KEY,
+      privateKey: env.VAPID_PRIVATE_KEY,
+      subject: parseVapidSubject(env.VAPID_SUBJECT, baseUrl),
+    }
+    : null;
+  const pushAllowedOrigins = parsePushAllowedOrigins(env.PUSH_ALLOWED_ORIGINS);
+
   return {
     nodeEnv,
     isProduction: nodeEnv === 'production',
@@ -58,7 +139,15 @@ function loadConfig(env = process.env) {
     adminPassword,
     dataDir: path.resolve(env.DATA_DIR || path.join(process.cwd(), 'data')),
     trustProxy,
+    vapid,
+    pushAllowedOrigins,
   };
 }
 
-module.exports = { loadConfig, parseBaseUrl, parsePort };
+module.exports = {
+  loadConfig,
+  parseBaseUrl,
+  parsePort,
+  parsePushAllowedOrigins,
+  parseVapidSubject,
+};

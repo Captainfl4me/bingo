@@ -9,7 +9,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/vendor/pico/pico.min.css">
   <link rel="stylesheet" href="/css/app.css">
-  <% if (script) { %><script src="<%= script %>" defer></script><% } %>
+  <% (Array.isArray(script) ? script : [script].filter(Boolean)).forEach((src) => { %><script src="<%= src %>" defer></script><% }) %>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Aller au contenu</a>

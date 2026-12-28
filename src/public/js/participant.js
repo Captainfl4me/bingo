@@ -11,6 +11,9 @@
   const statusMessage = status.querySelector('[data-sync-message]');
   const refreshButton = document.querySelector('#refresh-game');
   const forms = [...game.querySelectorAll('[data-cell-form]')];
+  const colorForm = document.querySelector('[data-color-form]');
+  const colorInput = document.querySelector('[data-color-input]');
+  const currentAvatar = document.querySelector('[data-current-avatar]');
   const lifetimeController = new AbortController();
   let currentVersion = Number(game.dataset.version);
   let refreshPromise = null;
@@ -27,7 +30,12 @@
     setStatus(message, isError);
     forms.forEach((form) => { form.querySelector('button').disabled = true; });
     if (refreshButton) refreshButton.disabled = true;
+    if (colorForm) {
+      colorForm.querySelector('button').disabled = true;
+      colorInput.disabled = true;
+    }
     lifetimeController.abort();
+    document.dispatchEvent(new Event('bingo:stop'));
   }
 
   async function fetchWithTimeout(url, options = {}) {
@@ -91,11 +99,22 @@
 
     document.querySelector('[data-game-title]').textContent = state.title;
     document.title = `${state.title} · Bingo partagé`;
+    const me = state.participants.find((player) => player.id === participantId);
+    if (me) {
+      if (currentAvatar) {
+        currentAvatar.style.setProperty('--avatar-color', me.color);
+        currentAvatar.style.setProperty('--avatar-text', me.textColor);
+      }
+      if (colorInput && document.activeElement !== colorInput) {
+        colorInput.value = me.color;
+      }
+    }
     for (const cell of state.cells) {
       const form = game.querySelector(`[data-cell-form][data-cell-id="${cell.id}"]`);
       if (!form) continue;
       const button = form.querySelector('[data-cell-button]');
       const isOwn = cell.marks.some((mark) => mark.id === participantId);
+      if (me) button.style.setProperty('--own-color', me.color);
       button.classList.toggle('is-own', isOwn);
       button.setAttribute('aria-pressed', String(isOwn));
       button.setAttribute('aria-label', `${cell.label}${isOwn ? ' — coché par vous' : ''}`);
@@ -205,6 +224,48 @@
     }
   }
 
+  async function saveColor() {
+    if (stopped || !colorForm) return;
+    const button = colorForm.querySelector('button');
+    button.disabled = true;
+    try {
+      const response = await fetchWithTimeout(colorForm.action, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        },
+        body: new URLSearchParams({ color: colorInput.value }),
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const payload = await response.json().catch(() => null);
+      if (stopped) return;
+      if (response.status === 404) {
+        stop('Ce lien participant n’est plus valide.');
+        return;
+      }
+      if (payload?.error?.code === 'game_archived') {
+        stop('Partie terminée — consultation en lecture seule.', false);
+        return;
+      }
+      if (!response.ok || !payload || !payload.ok) {
+        throw new Error(payload?.error?.message || 'La couleur n’a pas pu être enregistrée.');
+      }
+      renderState(payload.state);
+      setStatus('Couleur mise à jour');
+    } catch (error) {
+      if (!stopped) {
+        const message = error.name === 'AbortError'
+          ? 'Délai dépassé — réessayez.'
+          : error.message || 'La couleur n’a pas pu être enregistrée.';
+        setStatus(message, true);
+      }
+    } finally {
+      button.disabled = stopped;
+    }
+  }
+
   if (game.dataset.readonly === 'true') {
     stop('Archive en lecture seule.', false);
     return;
@@ -216,6 +277,13 @@
       saveMark(form);
     });
   });
+
+  if (colorForm) {
+    colorForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      saveColor();
+    });
+  }
 
   if (refreshButton) {
     refreshButton.addEventListener('click', refresh);

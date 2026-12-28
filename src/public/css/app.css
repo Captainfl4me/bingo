@@ -679,11 +679,38 @@ button.secondary.danger-button:hover {
 .current-player {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.75rem;
   padding: 0.65rem 0.9rem;
   border: 1px solid #e2e8f0;
   border-radius: 0.85rem;
   background: #ffffff;
+}
+
+.color-form {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0 0.5rem;
+}
+
+.color-form input[type="color"] {
+  width: 2.5rem;
+  height: 2.5rem;
+  margin: 0;
+  padding: 0.15rem;
+  border: 1px solid #dbe3ef;
+  border-radius: 0.5rem;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.color-form button {
+  width: auto;
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
 }
 
 .current-player > div {
@@ -727,6 +754,53 @@ button.secondary.danger-button:hover {
   margin: 0;
   padding: 0.4rem 0.75rem;
   font-size: 0.75rem;
+}
+
+.push-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #dbe3ef;
+  border-radius: 0.85rem;
+  background: #f8faff;
+}
+
+.push-panel[hidden] {
+  display: none !important;
+}
+
+.push-panel h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.push-panel p {
+  margin: 0.2rem 0 0;
+  color: var(--muted-color);
+  font-size: 0.8rem;
+}
+
+.push-panel button {
+  width: auto;
+  min-height: 2.75rem;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.75rem;
+}
+
+@media (max-width: 600px) {
+  .push-panel {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .push-panel button {
+    width: 100%;
+  }
 }
 
 .bingo-grid {
@@ -1004,6 +1078,19 @@ button.secondary.danger-button:hover {
 
   .current-player {
     width: 100%;
+  }
+
+  .color-form {
+    width: 100%;
+    margin: 0.25rem 0 0;
+  }
+
+  .color-form input[type="color"] {
+    flex: none;
+  }
+
+  .color-form button {
+    flex: 1;
   }
 
   .inline-form {

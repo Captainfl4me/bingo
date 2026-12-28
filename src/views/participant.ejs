@@ -7,8 +7,15 @@
     <p><%= readOnly ? 'Cette partie est terminée. Vous pouvez consulter son état final sans le modifier.' : 'Cliquez sur une case pour ajouter ou retirer votre couleur.' %></p>
   </div>
   <div class="current-player">
-    <span class="avatar" style="--avatar-color: <%= participant.color %>; --avatar-text: <%= participant.textColor %>" aria-hidden="true"><%= participant.initial %></span>
+    <span class="avatar" data-current-avatar style="--avatar-color: <%= participant.color %>; --avatar-text: <%= participant.textColor %>" aria-hidden="true"><%= participant.initial %></span>
     <div><small><%= readOnly ? 'Archive consultée en tant que' : 'Vous jouez en tant que' %></small><strong><%= participant.name %></strong></div>
+    <% if (!readOnly) { %>
+      <form method="post" action="/p/<%= token %>/color" class="color-form" data-color-form>
+        <label class="sr-only" for="color-input">Ma couleur</label>
+        <input type="color" id="color-input" name="color" value="<%= participant.color %>" title="Choisir ma couleur" data-color-input>
+        <button type="submit" class="secondary outline">Changer</button>
+      </form>
+    <% } %>
   </div>
 </div>
 
@@ -24,6 +31,16 @@
     <p class="sync-status" id="sync-status" role="status" aria-live="polite"><span class="sync-status__dot" aria-hidden="true"></span><span data-sync-message><%= readOnly ? 'Archive en lecture seule' : 'Synchronisation automatique active' %></span></p>
     <% if (!readOnly) { %><button type="button" id="refresh-game" class="secondary outline js-only">Actualiser</button><% } %>
   </div>
+
+  <% if (!readOnly) { %>
+    <section class="push-panel" data-push-notifications data-config-url="/p/<%= token %>/push-config" data-subscription-url="/p/<%= token %>/push-subscription" data-status-url="/p/<%= token %>/push-subscription/status" hidden>
+      <div>
+        <h2>Notifications push</h2>
+        <p data-push-message role="status" aria-live="polite">Recevez les nouveautés même lorsque cette page est fermée.</p>
+      </div>
+      <button type="button" class="secondary outline" data-push-toggle>Activer les notifications</button>
+    </section>
+  <% } %>
 
   <% if (!readOnly) { %><noscript><p class="notice">JavaScript est désactivé : les cochages fonctionnent, mais rechargez la page pour voir les choix des autres.</p></noscript><% } %>
 

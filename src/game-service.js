@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomBytes, createHash } = require('node:crypto');
-const { colorForIndex, contrastText, initialFor } = require('./colors');
+const { colorForIndex, contrastText, initialFor, normalizeColor } = require('./colors');
 const {
   DEFAULT_TITLE,
   DEFAULT_CELL_LABELS,
@@ -74,8 +74,13 @@ function presentSnapshot(row, { includeState = false } = {}) {
 }
 
 class GameService {
-  constructor(db) {
+  constructor(db, { onEvent = null } = {}) {
     this.db = db;
+    this.onEvent = onEvent;
+  }
+
+  emit(event) {
+    if (this.onEvent) this.onEvent(event);
   }
 
   getGame() {
@@ -207,6 +212,17 @@ class GameService {
     };
   }
 
+  resolveLatestSnapshotParticipant(token) {
+    const access = this.db.prepare(`
+      SELECT snapshot_id
+      FROM snapshot_access
+      WHERE token_hash = ?
+      ORDER BY snapshot_id DESC
+      LIMIT 1
+    `).get(hashToken(token));
+    return access ? this.resolveSnapshotParticipant(access.snapshot_id, token) : null;
+  }
+
   resolveParticipant(token) {
     if (typeof token !== 'string' || token.length === 0 || token.length > 128) {
       return null;
@@ -214,9 +230,10 @@ class GameService {
 
     const game = this.getGame();
     if (game.status === 'archived') {
-      return game.currentSnapshotId
+      const current = game.currentSnapshotId
         ? this.resolveSnapshotParticipant(game.currentSnapshotId, token)
         : null;
+      return current || this.resolveLatestSnapshotParticipant(token);
     }
 
     const row = this.db.prepare(`
@@ -234,14 +251,7 @@ class GameService {
       };
     }
 
-    const access = this.db.prepare(`
-      SELECT snapshot_id
-      FROM snapshot_access
-      WHERE token_hash = ?
-      ORDER BY snapshot_id DESC
-      LIMIT 1
-    `).get(hashToken(token));
-    return access ? this.resolveSnapshotParticipant(access.snapshot_id, token) : null;
+    return this.resolveLatestSnapshotParticipant(token);
   }
 
   findParticipantByToken(token) {
@@ -272,6 +282,7 @@ class GameService {
     });
 
     update.immediate();
+    this.emit({ type: 'grid-updated' });
     return this.getPublicState();
   }
 
@@ -287,7 +298,7 @@ class GameService {
 
     const change = this.db.transaction(() => {
       const game = this.getGame();
-      if (game.gridSize === size) return;
+      if (game.gridSize === size) return false;
 
       const targetCount = size * size;
       const currentPosition = this.db.prepare(
@@ -305,9 +316,11 @@ class GameService {
 
       this.db.prepare('UPDATE game_state SET grid_size = ? WHERE id = 1').run(size);
       this.touch();
+      return true;
     });
 
-    change.immediate();
+    const changed = change.immediate();
+    if (changed) this.emit({ type: 'grid-updated' });
     return this.getPublicState();
   }
 
@@ -358,6 +371,29 @@ class GameService {
     remove.immediate();
   }
 
+  setParticipantColor(participantId, color) {
+    this.assertActive();
+    assertId(participantId, 'Le participant');
+    const normalizedColor = normalizeColor(color);
+
+    const set = this.db.transaction(() => {
+      this.assertActive();
+      const participant = this.db.prepare('SELECT id, color FROM participants WHERE id = ?').get(participantId);
+      if (!participant) {
+        throw new AppError(404, 'Participant introuvable.', 'participant_not_found');
+      }
+      if (participant.color === normalizedColor) {
+        return { changed: false, version: this.getGame().version };
+      }
+
+      this.db.prepare('UPDATE participants SET color = ? WHERE id = ?').run(normalizedColor, participantId);
+      this.touch();
+      return { changed: true, version: this.getGame().version };
+    });
+
+    return set.immediate();
+  }
+
   setMark(participantId, cellId, marked) {
     this.assertActive();
     assertId(participantId, 'Le participant');
@@ -395,7 +431,16 @@ class GameService {
       return { marked, changed: true, version: this.getGame().version };
     });
 
-    return set.immediate();
+    const result = set.immediate();
+    if (result.changed) {
+      this.emit({
+        type: 'mark-changed',
+        participantId,
+        cellId,
+        marked: result.marked,
+      });
+    }
+    return result;
   }
 
   resetMarks() {
@@ -405,6 +450,7 @@ class GameService {
       this.touch();
     });
     reset.immediate();
+    this.emit({ type: 'marks-reset' });
     return this.getGame().version;
   }
 
@@ -445,7 +491,9 @@ class GameService {
       return snapshotId;
     });
 
-    return this.getSnapshot(finalize.immediate());
+    const snapshot = this.getSnapshot(finalize.immediate());
+    this.emit({ type: 'game-finalized', snapshotId: snapshot.id });
+    return snapshot;
   }
 
   listSnapshots() {

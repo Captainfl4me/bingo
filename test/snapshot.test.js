@@ -68,6 +68,7 @@ test('la clôture conserve un état final complet sans jeton et bloque les modif
   assert.equal(game.currentSnapshotId, snapshot.id);
   assert.deepEqual(simplifyCells(service.getPublicState()), simplifyCells(before));
   assert.throws(() => service.setMark(alice.id, cells[0].id, false), { status: 409, code: 'game_archived' });
+  assert.throws(() => service.setParticipantColor(alice.id, '#FF0000'), { status: 409, code: 'game_archived' });
   assert.throws(() => service.addParticipant('Eve'), { status: 409, code: 'game_archived' });
   assert.throws(() => service.updateGrid('Autre', makeLabels('Autre')), { status: 409, code: 'game_archived' });
   assert.throws(() => service.setGridSize(4), { status: 409, code: 'game_archived' });
@@ -155,6 +156,55 @@ test('un nouveau bingo préserve les archives et les anciens liens en lecture se
   assert.throws(() => service.getSnapshot(snapshot.id), { status: 404 });
 });
 
+test('un ancien lien reste utilisable quand une autre archive est courante', async (t) => {
+  const context = createTestContext(t);
+  const firstAlice = context.service.addParticipant('Première Alice');
+  context.service.updateGrid('Première archive', makeLabels('Première'));
+  const firstSnapshot = context.service.finalizeGame();
+
+  context.service.resetGame();
+  context.service.addParticipant('Seconde Alice');
+  context.service.updateGrid('Seconde archive', makeLabels('Seconde'));
+  const secondSnapshot = context.service.finalizeGame();
+  assert.equal(context.service.getGame().status, 'archived');
+  assert.equal(context.service.getGame().currentSnapshotId, secondSnapshot.id);
+
+  const oldContext = context.service.resolveParticipant(firstAlice.token);
+  assert.equal(oldContext.readOnly, true);
+  assert.equal(oldContext.snapshotId, firstSnapshot.id);
+  assert.equal(oldContext.state.title, 'Première archive');
+  const state = await request(context.app)
+    .get(`/p/${firstAlice.token}/state`)
+    .set('Accept', 'application/json')
+    .expect(200);
+  assert.equal(state.body.snapshotId, firstSnapshot.id);
+  assert.equal(state.body.title, 'Première archive');
+
+  const config = await request(context.app)
+    .get(`/p/${firstAlice.token}/push-config`)
+    .set('Accept', 'application/json')
+    .expect(200);
+  assert.equal(config.body.readOnly, true);
+  const status = await request(context.app)
+    .post(`/p/${firstAlice.token}/push-subscription/status`)
+    .set('Accept', 'application/json')
+    .send({ endpoint: 'https://push.test/ancient' })
+    .expect(200);
+  assert.deepEqual(status.body, { ok: true, status: 'none' });
+  await request(context.app)
+    .delete(`/p/${firstAlice.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send({ endpoint: 'https://push.test/ancient' })
+    .expect(404)
+    .expect((response) => assert.equal(response.body.error.code, 'push_subscription_not_found'));
+  await request(context.app)
+    .put(`/p/${firstAlice.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send({})
+    .expect(403)
+    .expect((response) => assert.equal(response.body.error.code, 'game_archived'));
+});
+
 test('supprimer l’archive courante démarre un nouveau bingo et révoque ses liens', (t) => {
   const { service, db } = createTestContext(t);
   const alice = service.addParticipant('Alice');
@@ -206,6 +256,7 @@ test('les routes admin et participant exposent l’historique sans permettre de 
   assert.match(participantPage.text, /Partie terminée/);
   assert.match(participantPage.text, /disabled aria-disabled="true"/);
   assert.equal(participantPage.text.includes('name="marked"'), false);
+  assert.equal(participantPage.text.includes('name="color"'), false);
 
   const state = await request(context.app)
     .get(`/p/${alice.token}/state`)
@@ -218,6 +269,13 @@ test('les routes admin et participant exposent l’historique sans permettre de 
 
   const forbidden = await markRequest(context.app, alice, cellId, false).expect(403);
   assert.equal(forbidden.body.error.code, 'game_archived');
+  const forbiddenColor = await request(context.app)
+    .post(`/p/${alice.token}/color`)
+    .type('form')
+    .send({ color: '#FF0000' })
+    .set('Accept', 'application/json')
+    .expect(403);
+  assert.equal(forbiddenColor.body.error.code, 'game_archived');
   await adminSession
     .post(`${context.adminPath}/participants`)
     .type('form')
@@ -254,7 +312,7 @@ test('la suppression HTTP de l’archive courante redirige vers le nouveau bingo
   assert.match(admin.text, /L’archive a été supprimée et un nouveau bingo a été démarré/);
 });
 
-test('la migration ajoute l’historique et les tailles de grille sans perdre une base existante', (t) => {
+test('la migration ajoute l’historique, Web Push et les tailles de grille sans perdre une base existante', (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-legacy-'));
   const filename = path.join(dataDir, 'bingo.db');
   const legacy = new Database(filename);
@@ -308,6 +366,7 @@ test('la migration ajoute l’historique et les tailles de grille sans perdre un
   assert.equal(service.getGame().version, 7);
   assert.equal(service.getGame().status, 'active');
   assert.equal(service.getGame().gridSize, 5);
+  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'push_subscriptions'").get().name, 'push_subscriptions');
   assert.equal(service.getPublicState().cells.length, 25);
   assert.equal(service.getPublicState().participants.length, 1);
   assert.equal(service.getPublicState().cells[0].marks.length, 1);
@@ -332,4 +391,71 @@ test('la migration ajoute l’historique et les tailles de grille sans perdre un
   assert.equal(service.getGame().gridSize, 6);
   assert.equal(service.getSnapshot(snapshot.id).title, 'Partie existante');
   assert.equal(service.resolveParticipant('legacy-token').readOnly, true);
+});
+
+test('la migration révoque les endpoints partagés et impose leur unicité globale', (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-push-owner-legacy-'));
+  const filename = path.join(dataDir, 'bingo.db');
+  const legacy = new Database(filename);
+  legacy.exec(`
+    CREATE TABLE game_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      title TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      next_participant_number INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE participants (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      participant_number INTEGER NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL,
+      token TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+      endpoint TEXT NOT NULL,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (participant_id, endpoint)
+    );
+    INSERT INTO game_state (id, title, version, next_participant_number)
+    VALUES (1, 'Partie existante', 7, 3);
+    INSERT INTO participants (id, participant_number, name, color, token)
+    VALUES
+      (1, 1, 'Alice', '#1D4ED8', 'alice-token'),
+      (2, 2, 'Bob', '#B91C1C', 'bob-token');
+    INSERT INTO push_subscriptions (participant_id, endpoint, p256dh, auth)
+    VALUES
+      (1, 'https://push.test/shared', 'alice-key', 'alice-auth'),
+      (2, 'https://push.test/shared', 'bob-key', 'bob-auth'),
+      (1, 'https://push.test/alice', 'alice-key', 'alice-auth');
+  `);
+  legacy.close();
+
+  let db = openDatabase(dataDir);
+  t.after(() => {
+    if (db.open) db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const remaining = db.prepare('SELECT endpoint FROM push_subscriptions ORDER BY endpoint').all();
+  assert.deepEqual(remaining.map((row) => row.endpoint), ['https://push.test/alice']);
+  const uniqueIndex = db.pragma('index_list(push_subscriptions)').find((index) => (
+    index.name === 'idx_push_subscriptions_endpoint_unique' && index.unique === 1
+  ));
+  assert.ok(uniqueIndex);
+  assert.throws(() => {
+    db.prepare(`
+      INSERT INTO push_subscriptions (participant_id, endpoint, p256dh, auth)
+      VALUES (2, 'https://push.test/alice', 'bob-key', 'bob-auth')
+    `).run();
+  }, /UNIQUE constraint failed/);
+
+  db.close();
+  db = openDatabase(dataDir);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 1);
 });
