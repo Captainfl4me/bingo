@@ -106,7 +106,7 @@ Ne conservez que les fournisseurs utilisés par vos participants. Un motif `*.do
 
 Sur la page d’une partie active, le bouton **« Activer les notifications »** apparaît si le navigateur et la configuration le permettent. Le participant doit accepter la demande de permission du navigateur et confirmer explicitement l’association de l’appareil à son lien. Un endpoint n’appartient qu’à une seule identité : s’il est déjà associé à un autre lien, un autre profil de navigateur est nécessaire. La désactivation n’est proposée qu’après confirmation de cette propriété. HTTPS est obligatoire hors loopback local ; sur iPhone et iPad, le site doit être ajouté à l’écran d’accueil.
 
-Les participants sont notifiés lorsqu’un autre participant coche ou décoche une case, lorsque l’organisateur modifie la grille ou réinitialise les cochages, et lorsque la partie se termine. L’auteur d’un cochage ne reçoit pas sa propre notification. Les envois sont effectués en arrière-plan dans une file bornée à 100 événements, avec 5 envois simultanés maximum et un timeout de 10 secondes : une indisponibilité du service push ne bloque pas les actions sur la grille. Les événements devenus obsolètes après une nouvelle mutation sont ignorés. Chaque participant peut enregistrer jusqu’à 5 appareils, dans une limite globale de 1000 abonnements.
+Les participants sont notifiés lorsqu’un autre participant coche ou décoche une case, lorsque l’organisateur modifie la grille ou réinitialise les cochages, et lorsque la partie se termine. L’auteur d’un cochage ne reçoit pas sa propre notification. Les envois sont effectués en arrière-plan dans une file bornée à 100 événements, avec 5 envois simultanés maximum et une **échéance absolue de 10 secondes** : la requête est détruite à cette limite même si le service push continue à envoyer sa réponse progressivement. Les réponses sont également limitées à **64 Kio** et toute réponse plus volumineuse est interrompue. Une indisponibilité du service push ne bloque pas les actions sur la grille. Les événements devenus obsolètes après une nouvelle mutation sont ignorés. Chaque participant peut enregistrer jusqu’à 5 appareils, dans une limite globale de 1000 abonnements.
 
 La charge Web Push est chiffrée entre le serveur et le navigateur. Le lien personnel figure uniquement dans les données utilisées pour ouvrir la grille au clic, jamais dans le texte visible de la notification. Le service worker refuse toute URL externe. Les clés sont validées avant enregistrement : `p256dh` doit contenir un point P-256 non compressé valide de 65 octets et `auth` un secret de 16 octets. Les abonnements sont liés au jeton du participant actif, avec une contrainte d’unicité globale sur l’endpoint ; les anciens doublons à la propriété ambiguë sont révoqués lors de la migration. Cette liaison par jeton empêche aussi qu’un contexte ouvert avant un reset associé un appareil au nouveau participant qui réutilise le même identifiant SQLite.
 
@@ -233,7 +233,8 @@ src/
   admin-auth.js          Mot de passe admin et sessions en mémoire
   db.js                  Schéma et initialisation SQLite
   game-service.js        Règles métier et transactions
-  push-service.js        Abonnements et envois Web Push
+  push-service.js        Abonnements, file et échéance des envois Web Push
+  push-transport.js      Requêtes HTTPS, plafond des réponses et annulation
   push-security.js       Validation des IP et résolution DNS publique
   routes/                Administration et participants
   views/                 Pages et partiels EJS

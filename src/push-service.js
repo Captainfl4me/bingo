@@ -2,9 +2,12 @@
 
 const { createPublicKey } = require('node:crypto');
 const { isIP } = require('node:net');
-const webPush = require('web-push');
 const { AppError } = require('./errors');
 const { createPublicAgent, isPublicAddress } = require('./push-security');
+const {
+  DEFAULT_MAX_RESPONSE_BYTES,
+  createWebPushTransport,
+} = require('./push-transport');
 
 const DEFAULT_LIMITS = Object.freeze({
   maxSubscriptionsPerParticipant: 5,
@@ -12,6 +15,7 @@ const DEFAULT_LIMITS = Object.freeze({
   queueLimit: 100,
   concurrency: 5,
   sendTimeoutMs: 10000,
+  maxResponseBytes: DEFAULT_MAX_RESPONSE_BYTES,
 });
 
 function isOriginAllowed(url, allowedOrigins) {
@@ -147,11 +151,19 @@ function ownerConflict() {
 }
 
 class PushService {
-  constructor({ db, config, logger = console, client = webPush, limits = {} }) {
+  constructor({
+    db,
+    config,
+    logger = console,
+    client = createWebPushTransport(),
+    limits = {},
+    agentFactory = createPublicAgent,
+  }) {
     this.db = db;
     this.config = config;
     this.logger = logger;
     this.client = client;
+    this.agentFactory = agentFactory;
     this.enabled = Boolean(config.vapid);
     this.allowedOrigins = config.pushAllowedOrigins || null;
     this.limits = {};
@@ -357,17 +369,35 @@ class PushService {
       url: `${this.config.baseUrl}/p/${encodeURIComponent(recipient.token)}`,
       tag: `bingo-participant-${recipient.participant_id}`,
     });
+    let agent;
+    let timer;
 
     try {
       const endpoint = normalizeEndpoint(recipient.endpoint, this.allowedOrigins);
-      await this.client.sendNotification({
-        endpoint,
-        keys: { p256dh: recipient.p256dh, auth: recipient.auth },
-      }, payload, {
-        TTL: 86400,
-        timeout: this.limits.sendTimeoutMs,
-        agent: createPublicAgent(),
+      agent = this.agentFactory();
+      const expiration = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new Error('Le délai maximal d’envoi push est dépassé.');
+          error.code = 'ERR_PUSH_TIMEOUT';
+          reject(error);
+          // L’agent dédié interrompt les sockets actives. Le transport détruit
+          // aussi sa requête à la même échéance pendant DNS, TLS et réponse.
+          agent.destroy();
+        }, this.limits.sendTimeoutMs);
       });
+
+      await Promise.race([
+        this.client.sendNotification({
+          endpoint,
+          keys: { p256dh: recipient.p256dh, auth: recipient.auth },
+        }, payload, {
+          TTL: 86400,
+          timeout: this.limits.sendTimeoutMs,
+          maxResponseBytes: this.limits.maxResponseBytes,
+          agent,
+        }),
+        expiration,
+      ]);
       return { id: recipient.id, status: 'sent' };
     } catch (error) {
       if ([404, 410].includes(error.statusCode)) {
@@ -389,8 +419,11 @@ class PushService {
         );
         return { id: recipient.id, status: 'expired' };
       }
-      this.logger.error(`Notification push non envoyée (statut ${error.statusCode || 'inconnu'}).`);
+      this.logger.error(`Notification push non envoyée (statut ${error.statusCode || error.code || 'inconnu'}).`);
       return { id: recipient.id, status: 'failed' };
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (agent) agent.destroy();
     }
   }
 
