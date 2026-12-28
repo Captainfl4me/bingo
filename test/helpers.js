@@ -10,8 +10,8 @@ const { createApp } = require('../src/app');
 
 const ADMIN_PASSWORD = 'test-admin-password-that-is-long-enough-123';
 
-function makeLabels(prefix = 'Case') {
-  return Array.from({ length: 25 }, (_, index) => `${prefix} ${index + 1}`);
+function makeLabels(prefix = 'Case', count = 25) {
+  return Array.from({ length: count }, (_, index) => `${prefix} ${index + 1}`);
 }
 
 function createTestContext(t, envOverrides = {}) {

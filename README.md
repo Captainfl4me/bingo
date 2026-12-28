@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/Captainfl4me/bingo/actions/workflows/ci.yml/badge.svg)](https://github.com/Captainfl4me/bingo/actions/workflows/ci.yml)
 
-Application web simple pour compléter une **grille de bingo 5 × 5 commune**. Chaque participant ouvre une URL personnelle, reçoit une couleur et peut cocher/décocher ses cases. Tous voient les couleurs des autres, sans créer de compte.
+Application web simple pour compléter une **grille de bingo carrée commune** (5 × 5 par défaut, de 3 × 3 à 7 × 7). Chaque participant ouvre une URL personnelle, reçoit une couleur et peut cocher/décocher ses cases. Tous voient les couleurs des autres, sans créer de compte.
 
 ## Fonctionnalités
 
-- 25 libellés personnalisables depuis une page organisateur.
+- Grille carrée de 3 × 3 à 7 × 7 et libellés personnalisables depuis une page organisateur.
 - Administration par mot de passe d’environnement, sans identifiant ni jeton dans l’URL.
 - Liens personnels longs et aléatoires, sans identifiant ni mot de passe.
 - Couleur automatique et persistante, avec initiale pour rester lisible sans distinguer uniquement les couleurs.
@@ -39,12 +39,15 @@ npm run dev
 
 En développement sans configuration, ouvrez `http://localhost:3000/admin` et utilisez le mot de passe local `dev-admin-password-change-me`. Le formulaire ne demande aucun identifiant.
 
-Le serveur initialise 25 textes d’exemple. Dans la page organisateur :
+Le serveur initialise une grille 5 × 5 avec 25 textes d’exemple. Dans la page organisateur :
 
-1. modifiez le titre et les libellés, puis enregistrez ;
-2. ajoutez les participants (le nom est facultatif) ;
-3. copiez chaque lien personnel ou tous les liens d’un coup ;
-4. transmettez uniquement le lien correspondant à chaque personne.
+1. choisissez la taille de la grille (3 × 3 à 7 × 7, toujours carrée) ;
+2. modifiez le titre et les libellés, puis enregistrez ;
+3. ajoutez les participants (le nom est facultatif) ;
+4. copiez chaque lien personnel ou tous les liens d’un coup ;
+5. transmettez uniquement le lien correspondant à chaque personne.
+
+Agrandir la grille conserve les cases et les cochages existants ; la réduire supprime les cases surnuméraires et leurs cochages.
 
 Pour une configuration locale persistante :
 
@@ -174,7 +177,7 @@ Le workflow `.github/workflows/ci.yml` exécute `npm ci` puis `npm test` sur cha
 
 Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 
-- les 25 cases et la validation des libellés ;
+- les tailles de grille carrées (3 × 3 à 7 × 7), la conservation des cochages et la validation des libellés ;
 - la connexion admin, les cookies, l’expiration, la rotation, la déconnexion et la limitation des tentatives ;
 - la conservation des cochages lors d’une modification des textes ;
 - les couleurs, liens et droits de chaque participant ;

@@ -84,6 +84,10 @@
 
   function renderState(state) {
     if (stopped || !state || state.version < currentVersion) return;
+    if (state.gridSize && state.gridSize !== Number(game.dataset.gridSize)) {
+      window.location.reload();
+      return;
+    }
 
     document.querySelector('[data-game-title]').textContent = state.title;
     document.title = `${state.title} · Bingo partagé`;

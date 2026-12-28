@@ -425,7 +425,8 @@ main {
   margin-bottom: 0;
 }
 
-.panel input {
+.panel input,
+.panel select {
   background: #fbfcfe;
 }
 
@@ -495,6 +496,22 @@ main {
 
 .inline-form input {
   width: 100%;
+}
+
+.grid-size-form {
+  padding-bottom: 0.5rem;
+}
+
+.grid-size-form select {
+  width: 100%;
+  margin: 0;
+  padding-block: 0.55rem;
+  font-size: 0.85rem;
+}
+
+.grid-size-hint {
+  display: block;
+  margin: 0 0 1.25rem;
 }
 
 .inline-form button,
@@ -714,7 +731,7 @@ button.secondary.danger-button:hover {
 
 .bingo-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--grid-size, 5), minmax(0, 1fr));
   gap: 0.75rem;
   margin: 0 0 1.25rem;
   padding: 0;

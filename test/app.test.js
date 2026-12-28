@@ -74,6 +74,50 @@ test('le formulaire organisateur met à jour la grille et refuse une grille inco
   assert.equal(context.errors.length, 0);
 });
 
+test('le formulaire organisateur change la taille de la grille carrée', async (t) => {
+  const context = createTestContext(t);
+  const adminSession = await adminClient(context);
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  const cellId = context.service.getPublicState().cells[0].id;
+  await markRequest(context.app, alice, cellId).expect(200);
+
+  const response = await adminSession
+    .post(`${context.adminPath}/grid-size`)
+    .type('form')
+    .send({ size: '4' })
+    .expect(303);
+  assert.match(response.headers.location, /notice=grid-size-updated/);
+
+  const admin = await adminSession.get(response.headers.location).expect(200);
+  assert.equal((admin.text.match(/name="labels"/g) || []).length, 16);
+  assert.match(admin.text, /4 × 4 · 16 cases/);
+  assert.match(admin.text, /La taille de la grille a été modifiée/);
+
+  const page = await request(context.app).get(`/p/${alice.token}`).expect(200);
+  assert.equal((page.text.match(/data-cell-form/g) || []).length, 16);
+  assert.match(page.text, /--grid-size: 4/);
+  assert.match(page.text, /data-grid-size="4"/);
+
+  const state = await request(context.app)
+    .get(`/p/${alice.token}/state`)
+    .set('Accept', 'application/json')
+    .expect(200);
+  assert.equal(state.body.gridSize, 4);
+  assert.equal(state.body.cells.length, 16);
+  assert.equal(state.body.cells[0].marks.length, 1);
+
+  for (const size of ['2', '8', 'abc', '4.5', '']) {
+    await adminSession
+      .post(`${context.adminPath}/grid-size`)
+      .type('form')
+      .send({ size })
+      .expect(400);
+  }
+  assert.equal(context.service.getGame().gridSize, 4);
+  assert.equal(context.service.getPublicState().cells.length, 16);
+  assert.equal(context.errors.length, 0);
+});
+
 test('les liens organisateur sont complets mais les pages participants ne divulguent aucun autre jeton', async (t) => {
   const context = createTestContext(t);
   const alice = await addParticipantViaAdmin(context, 'Alice');

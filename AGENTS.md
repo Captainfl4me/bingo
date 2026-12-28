@@ -2,7 +2,7 @@
 
 ## Projet
 
-Bingo partagé est une application Node.js monolithique, rendue côté serveur, sans authentification des participants. Une partie active contient 25 cases, des participants avec lien secret et couleur, et leurs cochages.
+Bingo partagé est une application Node.js monolithique, rendue côté serveur, sans authentification des participants. Une partie active contient une grille carrée de 9 à 49 cases (5 × 5 par défaut, taille stockée dans `game_state.grid_size`), des participants avec lien secret et couleur, et leurs cochages.
 
 - Node.js 22, CommonJS, Express 5 et EJS.
 - SQLite avec `better-sqlite3` ; une seule instance d’application par base.
@@ -31,12 +31,12 @@ Dans un environnement sans Node local, les mêmes commandes peuvent être exécu
 3. **Secret des liens** : ne jamais inclure les jetons des autres participants dans `getPublicState()`, une page participant ou une réponse JSON. Seule la vue organisateur authentifiée reçoit les liens.
 4. **Version de synchronisation** : toute mutation visible (grille, participant, cochage, reset) incrémente `game_state.version` dans la même transaction.
 5. **Cochages** : utiliser `setMark()` avec l’état souhaité `marked=true|false`, une transaction immédiate et la clé primaire `(participant_id, cell_id)`. Les doublons sont idempotents et n’incrémentent pas la version ; un participant ne peut modifier que ses propres marques.
-6. **Modification de la grille** : conserver les identifiants de cases par position afin de préserver les cochages lors d’un changement de libellé.
-7. **Style** : conserver des libellés français, des formulaires POST avec repli sans JavaScript, des cibles tactiles et un affichage 5 colonnes sur mobile.
+6. **Modification de la grille** : conserver les identifiants de cases par position afin de préserver les cochages lors d’un changement de libellé. `setGridSize()` suit la même règle : agrandir ajoute des cases, réduire supprime les cases surnuméraires et leurs cochages en cascade, sans toucher aux cases conservées.
+7. **Style** : conserver des libellés français, des formulaires POST avec repli sans JavaScript, des cibles tactiles et un affichage en colonnes fidèle à la taille de la grille (variable CSS `--grid-size`) sur mobile comme sur ordinateur.
 8. **Tests** : utiliser des répertoires temporaires, jamais `data/` ou une base de production. Couvrir les régressions métier et HTTP lors de chaque changement de comportement.
 9. **Archives** : `finalizeGame()` copie l’état dans une transaction et passe la partie en `archived`. Ne jamais stocker de jeton en clair dans `state_json` ; utiliser uniquement les hashes de `snapshot_access`. Toute modification d’une partie archivée doit être refusée avec `game_archived`.
 10. **Nouveau bingo et suppression** : `resetGame()` préserve les archives et les anciens liens doivent rester en lecture seule. Supprimer une ancienne archive ne touche pas la partie active ; supprimer l’archive courante démarre un nouveau bingo et révoque ses liens.
-11. **Migrations** : rester additif pour les bases existantes et conserver un test de migration avec données réelles.
+11. **Migrations** : rester additif pour les bases existantes et conserver un test de migration avec données réelles. L’ajout de `grid_size` se fait par `ALTER TABLE` ; l’élargissement du `CHECK` de `cells.position` (25 → 49) nécessite une reconstruction de table qui préserve identifiants et cochages. Les archives créées sans `grid_size` sont restituées avec la racine carrée de leur nombre de cases.
 
 ## Sécurité et exploitation
 

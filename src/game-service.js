@@ -2,7 +2,13 @@
 
 const { randomBytes, createHash } = require('node:crypto');
 const { colorForIndex, contrastText, initialFor } = require('./colors');
-const { DEFAULT_TITLE, DEFAULT_CELL_LABELS } = require('./defaults');
+const {
+  DEFAULT_TITLE,
+  DEFAULT_CELL_LABELS,
+  DEFAULT_GRID_SIZE,
+  MIN_GRID_SIZE,
+  MAX_GRID_SIZE,
+} = require('./defaults');
 const { AppError } = require('./errors');
 
 function normalizeText(value, field, { allowEmpty = false, maxLength }) {
@@ -41,6 +47,7 @@ function hashToken(token) {
 
 function presentSnapshot(row, { includeState = false } = {}) {
   const state = JSON.parse(row.state_json);
+  const gridSize = state.gridSize ?? Math.sqrt(state.cells.length);
   const participants = state.participants.map((participant) => ({
     ...participant,
     markCount: state.cells.reduce(
@@ -52,6 +59,7 @@ function presentSnapshot(row, { includeState = false } = {}) {
     id: row.id,
     title: row.title,
     version: row.version,
+    gridSize,
     createdAt: row.created_at,
     participantCount: state.participants.length,
     markedCellCount: state.cells.filter((cell) => cell.marks.length > 0).length,
@@ -60,7 +68,7 @@ function presentSnapshot(row, { includeState = false } = {}) {
   };
 
   if (includeState) {
-    snapshot.state = { ...state, status: 'archived', snapshotId: row.id };
+    snapshot.state = { ...state, gridSize, status: 'archived', snapshotId: row.id };
   }
   return snapshot;
 }
@@ -76,6 +84,7 @@ class GameService {
         title,
         version,
         next_participant_number AS nextParticipantNumber,
+        grid_size AS gridSize,
         status,
         current_snapshot_id AS currentSnapshotId,
         updated_at AS updatedAt
@@ -155,6 +164,7 @@ class GameService {
     return {
       title: game.title,
       version: game.version,
+      gridSize: game.gridSize,
       status: game.status,
       snapshotId: game.currentSnapshotId,
       cells: this.listCells(),
@@ -167,6 +177,7 @@ class GameService {
     return {
       title: game.title,
       version: game.version,
+      gridSize: game.gridSize,
       status: game.status,
       snapshotId: game.currentSnapshotId,
       updatedAt: game.updatedAt,
@@ -241,8 +252,9 @@ class GameService {
   updateGrid(title, labels) {
     this.assertActive();
     const normalizedTitle = normalizeText(title, 'Le titre', { maxLength: 80 });
-    if (!Array.isArray(labels) || labels.length !== 25) {
-      throw new AppError(400, 'La grille doit contenir exactement 25 libellés.', 'validation_error');
+    const expectedLabels = this.getGame().gridSize ** 2;
+    if (!Array.isArray(labels) || labels.length !== expectedLabels) {
+      throw new AppError(400, `La grille doit contenir exactement ${expectedLabels} libellés.`, 'validation_error');
     }
     const normalizedLabels = labels.map((label, index) => (
       normalizeText(label, `La case ${index + 1}`, { maxLength: 120 })
@@ -260,6 +272,42 @@ class GameService {
     });
 
     update.immediate();
+    return this.getPublicState();
+  }
+
+  setGridSize(size) {
+    this.assertActive();
+    if (!Number.isInteger(size) || size < MIN_GRID_SIZE || size > MAX_GRID_SIZE) {
+      throw new AppError(
+        400,
+        `La taille de la grille doit être un entier entre ${MIN_GRID_SIZE} et ${MAX_GRID_SIZE}.`,
+        'validation_error',
+      );
+    }
+
+    const change = this.db.transaction(() => {
+      const game = this.getGame();
+      if (game.gridSize === size) return;
+
+      const targetCount = size * size;
+      const currentPosition = this.db.prepare(
+        'SELECT COALESCE(MAX(position), 0) AS max FROM cells',
+      ).get().max;
+
+      if (targetCount > currentPosition) {
+        const insert = this.db.prepare('INSERT INTO cells (position, label) VALUES (?, ?)');
+        for (let position = currentPosition + 1; position <= targetCount; position += 1) {
+          insert.run(position, `Case ${position}`);
+        }
+      } else if (targetCount < currentPosition) {
+        this.db.prepare('DELETE FROM cells WHERE position > ?').run(targetCount);
+      }
+
+      this.db.prepare('UPDATE game_state SET grid_size = ? WHERE id = 1').run(size);
+      this.touch();
+    });
+
+    change.immediate();
     return this.getPublicState();
   }
 
@@ -452,11 +500,12 @@ class GameService {
       UPDATE game_state
       SET
         title = ?,
+        grid_size = ?,
         next_participant_number = 1,
         status = 'active',
         current_snapshot_id = NULL
       WHERE id = 1
-    `).run(DEFAULT_TITLE);
+    `).run(DEFAULT_TITLE, DEFAULT_GRID_SIZE);
     this.touch();
   }
 

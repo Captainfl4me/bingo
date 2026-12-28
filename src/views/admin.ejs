@@ -27,8 +27,20 @@
       <p class="eyebrow">Étape 1</p>
       <h2 id="grid-heading">La grille partagée</h2>
     </div>
-    <span class="counter">25 cases</span>
+    <span class="counter"><%= state.gridSize %> × <%= state.gridSize %> · <%= state.cells.length %> cases</span>
   </div>
+  <form class="inline-form grid-size-form" method="post" action="<%= basePath %>/grid-size">
+    <div>
+      <label for="grid-size">Taille de la grille</label>
+      <select id="grid-size" name="size" <%= locked ? 'disabled' : '' %>>
+        <% gridSizes.forEach((size) => { %>
+          <option value="<%= size %>"<%= size === state.gridSize ? ' selected' : '' %>><%= size %> × <%= size %> — <%= size * size %> cases</option>
+        <% }) %>
+      </select>
+    </div>
+    <button type="submit" <%= locked ? 'disabled' : '' %>>Changer la taille</button>
+  </form>
+  <p class="form-hint grid-size-hint">La grille reste carrée. Agrandir conserve les cases et les cochages existants ; réduire supprime les cases surnuméraires et leurs cochages.</p>
   <form method="post" action="<%= basePath %>/grid">
     <label for="game-title">Titre de la partie</label>
     <input id="game-title" name="title" type="text" value="<%= state.title %>" required maxlength="80" autocomplete="off" <%= locked ? 'disabled' : '' %>>
