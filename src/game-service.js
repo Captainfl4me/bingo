@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomBytes, createHash } = require('node:crypto');
-const { colorForIndex, contrastText, initialFor } = require('./colors');
+const { colorForIndex, contrastText, initialFor, normalizeColor } = require('./colors');
 const { DEFAULT_TITLE, DEFAULT_CELL_LABELS } = require('./defaults');
 const { AppError } = require('./errors');
 
@@ -308,6 +308,29 @@ class GameService {
       this.touch();
     });
     remove.immediate();
+  }
+
+  setParticipantColor(participantId, color) {
+    this.assertActive();
+    assertId(participantId, 'Le participant');
+    const normalizedColor = normalizeColor(color);
+
+    const set = this.db.transaction(() => {
+      this.assertActive();
+      const participant = this.db.prepare('SELECT id, color FROM participants WHERE id = ?').get(participantId);
+      if (!participant) {
+        throw new AppError(404, 'Participant introuvable.', 'participant_not_found');
+      }
+      if (participant.color === normalizedColor) {
+        return { changed: false, version: this.getGame().version };
+      }
+
+      this.db.prepare('UPDATE participants SET color = ? WHERE id = ?').run(normalizedColor, participantId);
+      this.touch();
+      return { changed: true, version: this.getGame().version };
+    });
+
+    return set.immediate();
   }
 
   setMark(participantId, cellId, marked) {

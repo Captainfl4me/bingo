@@ -1,5 +1,7 @@
 'use strict';
 
+const { AppError } = require('./errors');
+
 const PALETTE = Object.freeze([
   '#1D4ED8',
   '#B91C1C',
@@ -68,4 +70,11 @@ function initialFor(name) {
   return Array.from(name.trim())[0]?.toLocaleUpperCase('fr') || '?';
 }
 
-module.exports = { PALETTE, colorForIndex, contrastText, initialFor };
+function normalizeColor(value) {
+  if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value.trim())) {
+    throw new AppError(400, 'La couleur doit être au format hexadécimal #RRGGBB.', 'validation_error');
+  }
+  return value.trim().toUpperCase();
+}
+
+module.exports = { PALETTE, colorForIndex, contrastText, initialFor, normalizeColor };

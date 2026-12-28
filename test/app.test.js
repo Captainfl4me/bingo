@@ -11,6 +11,7 @@ const {
   addParticipantViaAdmin,
 } = require('./helpers');
 const { DEFAULT_TITLE } = require('../src/defaults');
+const { PALETTE } = require('../src/colors');
 
 function markRequest(app, participant, cellId, json = true, marked = true) {
   const pending = request(app)
@@ -145,6 +146,69 @@ test('les endpoints JSON définissent les marques sans doublon ni fuite de jeton
     .post(`/p/${alice.token}/cells/${cellId}/mark`)
     .set('Accept', 'application/json')
     .expect(400);
+});
+
+test('les participants modifient leur couleur via leur lien, en JSON et en formulaire', async (t) => {
+  const context = createTestContext(t);
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  const bob = await addParticipantViaAdmin(context, 'Bob');
+
+  const response = await request(context.app)
+    .post(`/p/${alice.token}/color`)
+    .type('form')
+    .send({ color: '#12ab34' })
+    .set('Accept', 'application/json')
+    .expect(200);
+  assert.equal(response.body.ok, true);
+  assert.equal(response.body.changed, true);
+  assert.equal(response.body.state.participants.find((p) => p.id === alice.id).color, '#12AB34');
+  assert.equal(response.body.state.participants.find((p) => p.id === bob.id).color, PALETTE[1]);
+  assert.equal(JSON.stringify(response.body).includes(alice.token), false);
+  assert.equal(JSON.stringify(response.body).includes(bob.token), false);
+
+  const duplicate = await request(context.app)
+    .post(`/p/${alice.token}/color`)
+    .type('form')
+    .send({ color: '#12AB34' })
+    .set('Accept', 'application/json')
+    .expect(200);
+  assert.equal(duplicate.body.changed, false);
+  assert.equal(duplicate.body.version, response.body.version);
+
+  await request(context.app)
+    .post(`/p/${alice.token}/color`)
+    .type('form')
+    .send({ color: 'rouge' })
+    .set('Accept', 'application/json')
+    .expect(400);
+  await request(context.app)
+    .post(`/p/${alice.token}/color`)
+    .type('form')
+    .set('Accept', 'application/json')
+    .expect(400);
+  await request(context.app)
+    .post('/p/token-invalide/color')
+    .type('form')
+    .send({ color: '#12AB34' })
+    .expect(404);
+
+  const formResponse = await request(context.app)
+    .post(`/p/${alice.token}/color`)
+    .type('form')
+    .send({ color: '#abcdef' })
+    .expect(303);
+  assert.equal(formResponse.headers.location, `/p/${alice.token}`);
+
+  const page = await request(context.app).get(`/p/${alice.token}`).expect(200);
+  assert.match(page.text, /--avatar-color: #ABCDEF/);
+  assert.match(page.text, /name="color" value="#ABCDEF"/);
+  assert.match(page.text, new RegExp(`action="/p/${alice.token}/color"`));
+  assert.match(page.text, /--own-color: #ABCDEF/);
+  assert.equal(page.text.includes(bob.token), false);
+
+  const bobPage = await request(context.app).get(`/p/${bob.token}`).expect(200);
+  assert.match(bobPage.text, new RegExp(`--mark-color: #ABCDEF`));
+  assert.equal(context.errors.length, 0);
 });
 
 test('le formulaire HTML sans JavaScript redirige et affiche le nouvel état', async (t) => {
