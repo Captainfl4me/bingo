@@ -22,8 +22,11 @@ function createBrowser({
   initialEndpoint = null,
   initialKey = null,
   initialStatus = 'none',
+  readOnly = false,
   failPutTimes = 0,
   failStatusTimes = 0,
+  failUnsubscribeTimes = 0,
+  falseUnsubscribeTimes = 0,
   putConflict = false,
 } = {}) {
   const requests = [];
@@ -32,6 +35,8 @@ function createBrowser({
   let current = null;
   let remainingPutFailures = failPutTimes;
   let remainingStatusFailures = failStatusTimes;
+  let remainingUnsubscribeFailures = failUnsubscribeTimes;
+  let remainingFalseUnsubscribes = falseUnsubscribeTimes;
   let serverStatus = initialStatus;
 
   function makeSubscription(endpoint, applicationServerKey) {
@@ -44,6 +49,14 @@ function createBrowser({
         keys: { p256dh: 'cle-publique_test', auth: 'secret_test' },
       }),
       unsubscribe: async () => {
+        if (remainingUnsubscribeFailures > 0) {
+          remainingUnsubscribeFailures -= 1;
+          throw new Error('Échec unsubscribe');
+        }
+        if (remainingFalseUnsubscribes > 0) {
+          remainingFalseUnsubscribes -= 1;
+          return false;
+        }
         subscription.unsubscribed = true;
         if (current === subscription) current = null;
         return true;
@@ -112,7 +125,7 @@ function createBrowser({
       body: options.body ? JSON.parse(options.body) : null,
     });
     if (url === '/config') {
-      return jsonResponse({ ok: true, enabled: true, publicKey: PUBLIC_KEY });
+      return jsonResponse({ ok: true, enabled: true, publicKey: PUBLIC_KEY, readOnly });
     }
     if (url === '/status' && method === 'POST') {
       if (remainingStatusFailures > 0) {
@@ -152,9 +165,15 @@ function createBrowser({
     return jsonResponse({ ok: true });
   }
 
+  const documentListeners = {};
+  const document = {
+    querySelector: () => panel,
+    addEventListener: (type, listener) => { documentListeners[type] = listener; },
+  };
+
   vm.runInNewContext(SOURCE, {
     window,
-    document: { querySelector: () => panel },
+    document,
     navigator,
     Notification,
     fetch,
@@ -170,6 +189,8 @@ function createBrowser({
     subscriptions,
     click: () => clickHandler(),
     getCurrent: () => current,
+    setServerStatus: (status) => { serverStatus = status; },
+    emitStop: () => documentListeners['bingo:stop'](),
   };
 }
 
@@ -203,6 +224,41 @@ test('le bouton active puis désactive l’abonnement navigateur et serveur', as
   assert.equal(browser.button.textContent, 'Activer les notifications');
 });
 
+test('une archive bloque l’activation mais conserve la désactivation confirmée', async () => {
+  const blocked = createBrowser({ readOnly: true });
+  await settle();
+  assert.equal(blocked.button.textContent, 'Archive en lecture seule');
+  assert.equal(blocked.button.disabled, true);
+  await blocked.click();
+  assert.deepEqual(methods(blocked), ['GET']);
+
+  const owner = createBrowser({
+    initialEndpoint: 'https://push.test/existing',
+    initialStatus: 'own',
+    readOnly: true,
+  });
+  await settle();
+  assert.equal(owner.button.textContent, 'Désactiver les notifications');
+  assert.equal(owner.button.disabled, false);
+  await owner.click();
+  assert.deepEqual(methods(owner), ['GET', 'POST', 'DELETE']);
+  assert.equal(owner.getCurrent(), null);
+  assert.equal(owner.button.textContent, 'Archive en lecture seule');
+  assert.equal(owner.button.disabled, true);
+});
+
+test('l’arrêt de la grille bloque aussi l’activation sur une page déjà ouverte', async () => {
+  const browser = createBrowser();
+  await settle();
+  assert.equal(browser.button.textContent, 'Activer les notifications');
+
+  browser.emitStop();
+  assert.equal(browser.button.textContent, 'Archive en lecture seule');
+  assert.equal(browser.button.disabled, true);
+  await browser.click();
+  assert.deepEqual(methods(browser), ['GET']);
+});
+
 test('un abonnement existant exige un consentement explicite avant son PUT', async () => {
   const browser = createBrowser({
     initialEndpoint: 'https://push.test/existing',
@@ -232,6 +288,133 @@ test('un abonnement dont la propriété est confirmée ne fait aucun PUT automat
   await browser.click();
   assert.deepEqual(methods(browser), ['GET', 'POST', 'DELETE']);
   assert.equal(browser.getCurrent(), null);
+});
+
+test('une purge serveur déjà faite ne bloque pas la révocation locale confirmée', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/existing',
+    initialStatus: 'own',
+  });
+  await settle();
+  browser.setServerStatus('none');
+
+  await browser.click();
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'DELETE']);
+  assert.equal(browser.getCurrent(), null);
+  assert.equal(browser.button.textContent, 'Activer les notifications');
+});
+
+test('un échec unsubscribe conserve l’état pour réessayer après une purge serveur', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/existing',
+    initialStatus: 'own',
+    failUnsubscribeTimes: 1,
+  });
+  await settle();
+  const current = browser.getCurrent();
+
+  await browser.click();
+  assert.equal(browser.getCurrent(), current);
+  assert.equal(current.unsubscribed, false);
+  assert.equal(browser.button.textContent, 'Désactiver les notifications');
+  assert.match(browser.message.textContent, /Échec unsubscribe/);
+
+  await browser.click();
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'DELETE', 'DELETE']);
+  assert.equal(browser.getCurrent(), null);
+  assert.equal(browser.button.textContent, 'Activer les notifications');
+});
+
+test('un échec unsubscribe pendant une rotation VAPID reste réessayable', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/old',
+    initialKey: Uint8Array.from([1, 2, 3]),
+    initialStatus: 'own',
+    failUnsubscribeTimes: 1,
+  });
+  await settle();
+  const current = browser.getCurrent();
+  assert.equal(browser.getCurrent(), current);
+  assert.equal(current.unsubscribed, false);
+  assert.equal(browser.button.textContent, 'Désactiver les notifications');
+  assert.equal(browser.button.disabled, false);
+
+  await browser.click();
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'DELETE', 'DELETE']);
+  assert.equal(browser.getCurrent(), null);
+  assert.equal(browser.button.textContent, 'Activer les notifications');
+});
+
+test('un unsubscribe résolu false conserve aussi le retry manuel', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/existing',
+    initialStatus: 'own',
+    falseUnsubscribeTimes: 1,
+  });
+  await settle();
+  const current = browser.getCurrent();
+
+  await browser.click();
+  assert.equal(browser.getCurrent(), current);
+  assert.equal(browser.button.textContent, 'Désactiver les notifications');
+  assert.match(browser.message.textContent, /pas confirmé la désactivation/);
+  await browser.click();
+  assert.equal(browser.getCurrent(), null);
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'DELETE', 'DELETE']);
+});
+
+test('un unsubscribe résolu false pendant une rotation reste réessayable', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/old',
+    initialKey: Uint8Array.from([1, 2, 3]),
+    initialStatus: 'own',
+    falseUnsubscribeTimes: 1,
+  });
+  await settle();
+  const current = browser.getCurrent();
+  assert.equal(browser.getCurrent(), current);
+  assert.equal(browser.button.textContent, 'Désactiver les notifications');
+  assert.equal(browser.button.disabled, false);
+
+  await browser.click();
+  assert.equal(browser.getCurrent(), null);
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'DELETE', 'DELETE']);
+});
+
+test('une archive permet de réessayer le statut après une erreur transitoire', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/existing',
+    initialStatus: 'own',
+    readOnly: true,
+    failStatusTimes: 1,
+  });
+  await settle();
+  assert.equal(browser.button.textContent, 'Réessayer');
+  assert.equal(browser.button.disabled, false);
+
+  await browser.click();
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'GET', 'POST']);
+  assert.equal(browser.button.textContent, 'Désactiver les notifications');
+  assert.equal(browser.button.disabled, false);
+  await browser.click();
+  assert.equal(browser.getCurrent(), null);
+  assert.equal(browser.button.textContent, 'Archive en lecture seule');
+});
+
+test('un nouveau conflit après archivage ne révoque pas le navigateur', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/shared',
+    initialStatus: 'own',
+  });
+  await settle();
+  browser.setServerStatus('conflict');
+  const current = browser.getCurrent();
+
+  await browser.click();
+  assert.equal(current.unsubscribed, false);
+  assert.equal(browser.getCurrent(), current);
+  assert.equal(browser.button.disabled, true);
+  assert.match(browser.message.textContent, /Propriété non confirmée/);
 });
 
 test('une ancienne clé VAPID est remplacée uniquement après confirmation de propriété', async () => {

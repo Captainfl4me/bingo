@@ -48,6 +48,11 @@ test('seules les adresses unicast publiques sont acceptées', () => {
     '240.0.0.1',
     '::',
     '::1',
+    '::7f00:1',
+    '::a00:1',
+    '::127.0.0.1',
+    '::10.0.0.1',
+    '::8.8.8.8',
     'fc00::1',
     'fe80::1',
     'ff02::1',
@@ -78,6 +83,8 @@ test('les endpoints appliquent allowlist, localhost et IP privées', () => {
     'https://127.0.0.1/push',
     'https://10.0.0.1/push',
     'https://[::1]/push',
+    'https://[::7f00:1]/push',
+    'https://[::a00:1]/push',
     'https://[::ffff:127.0.0.1]/push',
   ]) {
     assert.throws(

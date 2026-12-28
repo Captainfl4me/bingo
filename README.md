@@ -94,7 +94,7 @@ Les notifications sont désactivées tant que les clés VAPID ne sont pas config
 npx web-push generate-vapid-keys
 ```
 
-Renseignez ensuite `VAPID_PUBLIC_KEY` et `VAPID_PRIVATE_KEY` dans l’environnement. `VAPID_SUBJECT` accepte une adresse `mailto:` ou une URL de contact ; à défaut, `BASE_URL` est utilisée. Redémarrez l’application après toute modification. La clé privée doit rester secrète et ne doit jamais être commitée.
+Renseignez ensuite `VAPID_PUBLIC_KEY` et `VAPID_PRIVATE_KEY` dans l’environnement. `VAPID_SUBJECT` doit être une URL `https:` ou une adresse `mailto:` valide. Par défaut, `BASE_URL` est utilisée lorsqu’elle est en HTTPS ; avec une `BASE_URL` HTTP sur le loopback, il faut définir explicitement `VAPID_SUBJECT`, par exemple `VAPID_SUBJECT=mailto:admin@example.fr`, sinon le démarrage est refusé. Redémarrez l’application après toute modification. La clé privée doit rester secrète et ne doit jamais être commitée.
 
 Pour limiter les fournisseurs utilisables, définissez `PUSH_ALLOWED_ORIGINS` avec des origines HTTPS exactes séparées par des virgules, par exemple `https://fcm.googleapis.com,https://updates.push.services.mozilla.com`. Cette allowlist est vérifiée à l’enregistrement et à chaque envoi. Sans allowlist, les destinations publiques restent possibles, mais `localhost`, les IP locales/privées et les adresses non publiques sont refusés. Chaque envoi utilise une nouvelle connexion dont la résolution DNS est filtrée, ce qui bloque aussi les rebonds DNS vers une adresse interne. En complément, il est recommandé de restreindre les connexions sortantes du conteneur par pare-feu ou proxy vers les fournisseurs nécessaires.
 
@@ -102,7 +102,9 @@ Sur la page d’une partie active, le bouton **« Activer les notifications »**
 
 Les participants sont notifiés lorsqu’un autre participant coche ou décoche une case, lorsque l’organisateur modifie la grille ou réinitialise les cochages, et lorsque la partie se termine. L’auteur d’un cochage ne reçoit pas sa propre notification. Les envois sont effectués en arrière-plan dans une file bornée à 100 événements, avec 5 envois simultanés maximum et un timeout de 10 secondes : une indisponibilité du service push ne bloque pas les actions sur la grille. Les événements devenus obsolètes après une nouvelle mutation sont ignorés. Chaque participant peut enregistrer jusqu’à 5 appareils, dans une limite globale de 1000 abonnements.
 
-La charge Web Push est chiffrée entre le serveur et le navigateur. Le lien personnel figure uniquement dans les données utilisées pour ouvrir la grille au clic, jamais dans le texte visible de la notification. Le service worker refuse toute URL externe. Les abonnements sont liés au participant actif, avec une contrainte d’unicité globale sur l’endpoint ; les anciens doublons à la propriété ambiguë sont révoqués lors de la migration. Ils sont supprimés avec le participant ou lors d’un nouveau bingo, et retirés lorsque le service push les signale comme expirés.
+La charge Web Push est chiffrée entre le serveur et le navigateur. Le lien personnel figure uniquement dans les données utilisées pour ouvrir la grille au clic, jamais dans le texte visible de la notification. Le service worker refuse toute URL externe. Les clés sont validées avant enregistrement : `p256dh` doit contenir un point P-256 non compressé valide de 65 octets et `auth` un secret de 16 octets. Les abonnements sont liés au jeton du participant actif, avec une contrainte d’unicité globale sur l’endpoint ; les anciens doublons à la propriété ambiguë sont révoqués lors de la migration. Cette liaison par jeton empêche aussi qu’un contexte ouvert avant un reset associé un appareil au nouveau participant qui réutilise le même identifiant SQLite.
+
+Les abonnements sont supprimés avec le participant ou lors d’un nouveau bingo, retirés lorsque le service push les signale comme expirés, et purgés après la livraison de l’événement final. Ils sont aussi purgés au démarrage d’une partie archivée et si cet événement final ne peut pas être admis dans la file. Une page déjà ouverte conserve la possibilité de vérifier et révoquer son propre abonnement sur une archive, mais pas d’en créer un nouveau ; l’activation est bloquée dans l’interface. Les suppressions tardives 404/410 ne retirent que l’ancienne génération de clés, sans effacer un renouvellement effectué pendant l’envoi. Lors de SIGINT/SIGTERM, les nouveaux événements push sont refusés, les envois déjà acceptés sont drainés puis SQLite est fermé, avec une sortie forcée après 10 secondes si l’arrêt reste bloqué.
 
 ## Docker
 
@@ -184,7 +186,7 @@ Les liens participants sont limités par jeton, mais les échecs de connexion ad
 | `TRUST_PROXY` | `false` | Proxy de confiance Express (`true`, IP, réseau ou `false`) |
 | `VAPID_PUBLIC_KEY` | vide | Clé publique Web Push ; à définir avec la clé privée |
 | `VAPID_PRIVATE_KEY` | vide | Clé privée Web Push secrète ; à définir avec la clé publique |
-| `VAPID_SUBJECT` | `BASE_URL` | Contact `mailto:` ou URL utilisé pour identifier l’expéditeur push |
+| `VAPID_SUBJECT` | `BASE_URL` si HTTPS, sinon obligatoire | Contact `mailto:` ou URL `https:` valide ; explicite obligatoire avec une `BASE_URL` HTTP |
 | `PUSH_ALLOWED_ORIGINS` | vide | Origines HTTPS exactes autorisées pour les endpoints push, séparées par des virgules |
 | `NODE_ENV` | `development` | Active les réglages de production avec `production` |
 
@@ -208,6 +210,9 @@ Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 - la clôture, l’immuabilité des archives et la lecture seule des anciens liens ;
 - la suppression d’une ancienne archive ou de l’archive courante ;
 - la migration additive d’une base SQLite existante ;
+- la validation cryptographique Web Push, le filtrage SSRF/DNS et les quotas d’envoi ;
+- les courses reset/archive, les renouvellements 404/410 et la révocation liée au jeton ;
+- le drain borné des notifications lors de SIGINT/SIGTERM ;
 - les réponses HTML/JSON, l’absence de fuite de jetons et des codes internes ;
 - les origines HTTP/HTTPS, les requêtes intersite et les en-têtes de sécurité.
 
@@ -216,12 +221,14 @@ Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 ```text
 src/
   app.js                 Configuration Express et middlewares
-  server.js              Démarrage et arrêt propre
+  server.js              Démarrage et handlers de signaux
+  lifecycle.js           Arrêt HTTP, drain push et fermeture SQLite
   config.js              Validation de l’environnement
   admin-auth.js          Mot de passe admin et sessions en mémoire
   db.js                  Schéma et initialisation SQLite
   game-service.js        Règles métier et transactions
   push-service.js        Abonnements et envois Web Push
+  push-security.js       Validation des IP et résolution DNS publique
   routes/                Administration et participants
   views/                 Pages et partiels EJS
   public/                Thème, JavaScript client et service worker

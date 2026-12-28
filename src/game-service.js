@@ -201,6 +201,17 @@ class GameService {
     };
   }
 
+  resolveLatestSnapshotParticipant(token) {
+    const access = this.db.prepare(`
+      SELECT snapshot_id
+      FROM snapshot_access
+      WHERE token_hash = ?
+      ORDER BY snapshot_id DESC
+      LIMIT 1
+    `).get(hashToken(token));
+    return access ? this.resolveSnapshotParticipant(access.snapshot_id, token) : null;
+  }
+
   resolveParticipant(token) {
     if (typeof token !== 'string' || token.length === 0 || token.length > 128) {
       return null;
@@ -208,9 +219,10 @@ class GameService {
 
     const game = this.getGame();
     if (game.status === 'archived') {
-      return game.currentSnapshotId
+      const current = game.currentSnapshotId
         ? this.resolveSnapshotParticipant(game.currentSnapshotId, token)
         : null;
+      return current || this.resolveLatestSnapshotParticipant(token);
     }
 
     const row = this.db.prepare(`
@@ -228,14 +240,7 @@ class GameService {
       };
     }
 
-    const access = this.db.prepare(`
-      SELECT snapshot_id
-      FROM snapshot_access
-      WHERE token_hash = ?
-      ORDER BY snapshot_id DESC
-      LIMIT 1
-    `).get(hashToken(token));
-    return access ? this.resolveSnapshotParticipant(access.snapshot_id, token) : null;
+    return this.resolveLatestSnapshotParticipant(token);
   }
 
   findParticipantByToken(token) {

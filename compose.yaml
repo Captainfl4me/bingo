@@ -16,6 +16,7 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-false}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      # URL HTTPS ou mailto valide, explicite si BASE_URL utilise HTTP.
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       PUSH_ALLOWED_ORIGINS: ${PUSH_ALLOWED_ORIGINS:-}
     ports:

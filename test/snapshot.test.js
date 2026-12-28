@@ -122,6 +122,55 @@ test('un nouveau bingo préserve les archives et les anciens liens en lecture se
   assert.throws(() => service.getSnapshot(snapshot.id), { status: 404 });
 });
 
+test('un ancien lien reste utilisable quand une autre archive est courante', async (t) => {
+  const context = createTestContext(t);
+  const firstAlice = context.service.addParticipant('Première Alice');
+  context.service.updateGrid('Première archive', makeLabels('Première'));
+  const firstSnapshot = context.service.finalizeGame();
+
+  context.service.resetGame();
+  context.service.addParticipant('Seconde Alice');
+  context.service.updateGrid('Seconde archive', makeLabels('Seconde'));
+  const secondSnapshot = context.service.finalizeGame();
+  assert.equal(context.service.getGame().status, 'archived');
+  assert.equal(context.service.getGame().currentSnapshotId, secondSnapshot.id);
+
+  const oldContext = context.service.resolveParticipant(firstAlice.token);
+  assert.equal(oldContext.readOnly, true);
+  assert.equal(oldContext.snapshotId, firstSnapshot.id);
+  assert.equal(oldContext.state.title, 'Première archive');
+  const state = await request(context.app)
+    .get(`/p/${firstAlice.token}/state`)
+    .set('Accept', 'application/json')
+    .expect(200);
+  assert.equal(state.body.snapshotId, firstSnapshot.id);
+  assert.equal(state.body.title, 'Première archive');
+
+  const config = await request(context.app)
+    .get(`/p/${firstAlice.token}/push-config`)
+    .set('Accept', 'application/json')
+    .expect(200);
+  assert.equal(config.body.readOnly, true);
+  const status = await request(context.app)
+    .post(`/p/${firstAlice.token}/push-subscription/status`)
+    .set('Accept', 'application/json')
+    .send({ endpoint: 'https://push.test/ancient' })
+    .expect(200);
+  assert.deepEqual(status.body, { ok: true, status: 'none' });
+  await request(context.app)
+    .delete(`/p/${firstAlice.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send({ endpoint: 'https://push.test/ancient' })
+    .expect(404)
+    .expect((response) => assert.equal(response.body.error.code, 'push_subscription_not_found'));
+  await request(context.app)
+    .put(`/p/${firstAlice.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send({})
+    .expect(403)
+    .expect((response) => assert.equal(response.body.error.code, 'game_archived'));
+});
+
 test('supprimer l’archive courante démarre un nouveau bingo et révoque ses liens', (t) => {
   const { service, db } = createTestContext(t);
   const alice = service.addParticipant('Alice');

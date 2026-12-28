@@ -35,6 +35,7 @@
       colorInput.disabled = true;
     }
     lifetimeController.abort();
+    document.dispatchEvent(new Event('bingo:stop'));
   }
 
   async function fetchWithTimeout(url, options = {}) {

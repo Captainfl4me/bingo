@@ -19,6 +19,7 @@
   let initialized = false;
   let owned = false;
   let ownerConflict = false;
+  let readOnly = false;
 
   async function api(url, options = {}) {
     const response = await fetch(url, {
@@ -56,19 +57,31 @@
       && bytes.every((value, index) => value === applicationServerKey[index]);
   }
 
+  function activationUnavailable() {
+    return !owned && (
+      Notification.permission === 'denied'
+      || ownerConflict
+      || readOnly
+    );
+  }
+
   function setBusy(value) {
     busy = value;
-    button.disabled = busy || Notification.permission === 'denied' || ownerConflict;
+    // Pendant une initialisation en échec, « Réessayer » doit rester accessible
+    // sur une archive pour rétablir la preuve de propriété et permettre DELETE.
+    button.disabled = busy || ownerConflict || (initialized && activationUnavailable());
   }
 
   function render() {
     const denied = Notification.permission === 'denied';
     button.textContent = owned
       ? 'Désactiver les notifications'
-      : 'Activer les notifications';
-    button.disabled = busy || denied || ownerConflict;
+      : readOnly ? 'Archive en lecture seule' : 'Activer les notifications';
+    button.disabled = busy || activationUnavailable();
     if (ownerConflict) {
       message.textContent = 'Cet abonnement ne peut pas être associé à ce lien sans risque. Utilise un autre profil de navigateur ou réinitialise les notifications dans les réglages du navigateur.';
+    } else if (readOnly && !owned) {
+      message.textContent = 'Cette archive est en lecture seule. Les notifications ne peuvent plus être activées.';
     } else if (denied) {
       message.textContent = 'Les notifications sont bloquées dans les réglages de ce navigateur.';
     } else if (owned) {
@@ -116,16 +129,31 @@
       throw new Error('La propriété de cet abonnement n’est pas confirmée.');
     }
     const current = subscription;
-    await api(panel.dataset.subscriptionUrl, {
-      method: 'DELETE',
-      body: JSON.stringify({ endpoint: current.endpoint }),
-    });
     try {
-      await current.unsubscribe();
-    } finally {
-      subscription = null;
-      owned = false;
+      await api(panel.dataset.subscriptionUrl, {
+        method: 'DELETE',
+        body: JSON.stringify({ endpoint: current.endpoint }),
+      });
+    } catch (error) {
+      // La purge après archivage a pu déjà supprimer la copie serveur. Comme
+      // owned est confirmé, on peut alors révoquer aussi l’abonnement local.
+      if (error.code !== 'push_subscription_not_found') throw error;
     }
+    // Si le navigateur refuse l’unsubscribe, on conserve owned et subscription
+    // pour permettre un nouvel essai au lieu d’afficher une fausse désactivation.
+    const unsubscribed = await current.unsubscribe();
+    if (!unsubscribed) {
+      const remaining = await registration.pushManager.getSubscription();
+      if (remaining) {
+        subscription = remaining;
+        // Un éventuel nouvel endpoint n’hérite pas de la preuve de propriété
+        // de l’ancien ; seul le même abonnement peut être réessayé directement.
+        owned = remaining.endpoint === current.endpoint && owned;
+        throw new Error('Le navigateur n’a pas confirmé la désactivation. Réessayez.');
+      }
+    }
+    subscription = null;
+    owned = false;
   }
 
   async function initialize() {
@@ -135,6 +163,7 @@
     setBusy(true);
     try {
       const config = await api(panel.dataset.configUrl);
+      readOnly = Boolean(config.readOnly);
       if (!config.enabled) {
         panel.hidden = true;
         return;
@@ -166,9 +195,15 @@
       initialized = true;
       render();
     } catch (error) {
-      owned = false;
+      if (error.code === 'push_subscription_owner_conflict') {
+        owned = false;
+        ownerConflict = true;
+      }
+      const retryDisable = Boolean(owned && subscription && !ownerConflict);
+      initialized = retryDisable;
+      if (!retryDisable) owned = false;
       panel.hidden = false;
-      button.textContent = 'Réessayer';
+      button.textContent = retryDisable ? 'Désactiver les notifications' : 'Réessayer';
       button.disabled = false;
       message.textContent = error.message || 'Les notifications ne peuvent pas être initialisées.';
     } finally {
@@ -177,12 +212,18 @@
     }
   }
 
+  document.addEventListener('bingo:stop', () => {
+    readOnly = true;
+    render();
+  });
+
   button.addEventListener('click', async () => {
     if (busy || ownerConflict) return;
     if (!initialized) {
       await initialize();
       return;
     }
+    if (activationUnavailable()) return;
 
     setBusy(true);
     try {
@@ -198,6 +239,8 @@
         ownerConflict = true;
       } else if (error.code === 'push_subscription_not_found') {
         owned = false;
+      } else if (error.code === 'game_archived') {
+        readOnly = true;
       }
       render();
       message.textContent = error.message || 'La modification des notifications a échoué.';

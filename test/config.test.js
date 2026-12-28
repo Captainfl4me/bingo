@@ -77,6 +77,32 @@ test('les clés VAPID sont optionnelles mais doivent être configurées ensemble
   }).vapid.subject, 'https://bingo.test');
 });
 
+test('le sujet VAPID est explicite et valide avec une BASE_URL HTTP', () => {
+  const base = {
+    NODE_ENV: 'test',
+    BASE_URL: 'http://localhost:3000',
+    VAPID_PUBLIC_KEY: 'publique',
+    VAPID_PRIVATE_KEY: 'privée',
+  };
+  assert.throws(() => loadConfig(base), /VAPID_SUBJECT.*explicite/);
+  assert.equal(loadConfig({
+    ...base,
+    VAPID_SUBJECT: 'mailto:admin@bingo.test',
+  }).vapid.subject, 'mailto:admin@bingo.test');
+  assert.equal(loadConfig({
+    ...base,
+    VAPID_SUBJECT: 'https://bingo.test/contact',
+  }).vapid.subject, 'https://bingo.test/contact');
+
+  for (const subject of ['http://localhost:3000', 'ftp://bingo.test', 'mailto:', 'invalide']) {
+    assert.throws(
+      () => loadConfig({ ...base, BASE_URL: 'https://bingo.test', VAPID_SUBJECT: subject }),
+      /VAPID_SUBJECT/,
+      subject,
+    );
+  }
+});
+
 test('les origines push autorisées sont normalisées et validées', () => {
   assert.equal(parsePushAllowedOrigins(undefined), null);
   assert.equal(parsePushAllowedOrigins(''), null);

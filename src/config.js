@@ -55,6 +55,27 @@ function parsePushAllowedOrigins(value) {
   return [...new Set(origins)];
 }
 
+function parseVapidSubject(value, baseUrl) {
+  if (!value && new URL(baseUrl).protocol === 'http:') {
+    throw new Error('VAPID_SUBJECT doit être une URL HTTPS ou un contact mailto: explicite lorsque BASE_URL utilise HTTP.');
+  }
+
+  const subject = value || baseUrl;
+  let url;
+  try {
+    url = new URL(subject);
+  } catch {
+    throw new Error('VAPID_SUBJECT doit être une URL HTTPS ou une adresse mailto: valide.');
+  }
+  if (
+    !['https:', 'mailto:'].includes(url.protocol)
+    || (url.protocol === 'mailto:' && !url.pathname)
+  ) {
+    throw new Error('VAPID_SUBJECT doit être une URL HTTPS ou une adresse mailto: valide.');
+  }
+  return subject;
+}
+
 function loadConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV || 'development';
   const port = parsePort(env.PORT);
@@ -87,7 +108,7 @@ function loadConfig(env = process.env) {
     ? {
       publicKey: env.VAPID_PUBLIC_KEY,
       privateKey: env.VAPID_PRIVATE_KEY,
-      subject: env.VAPID_SUBJECT || baseUrl,
+      subject: parseVapidSubject(env.VAPID_SUBJECT, baseUrl),
     }
     : null;
   const pushAllowedOrigins = parsePushAllowedOrigins(env.PUSH_ALLOWED_ORIGINS);
@@ -105,4 +126,10 @@ function loadConfig(env = process.env) {
   };
 }
 
-module.exports = { loadConfig, parseBaseUrl, parsePort, parsePushAllowedOrigins };
+module.exports = {
+  loadConfig,
+  parseBaseUrl,
+  parsePort,
+  parsePushAllowedOrigins,
+  parseVapidSubject,
+};

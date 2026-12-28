@@ -4,14 +4,24 @@ const dns = require('node:dns');
 const https = require('node:https');
 const ipaddr = require('ipaddr.js');
 
+const IPV4_COMPATIBLE_IPV6 = ipaddr.parseCIDR('::/96');
+
 function isPublicAddress(value) {
   if (typeof value !== 'string') return false;
 
   try {
     const address = value.replace(/^\[|\]$/g, '');
+    // ipaddr.js réécrit cette forme historique en ::ffff:a.b.c.d avant
+    // l’analyse CIDR ; il faut donc la refuser avant ce parsing.
+    if (/^::\d{1,3}(?:\.\d{1,3}){3}(?:%.+)?$/.test(address)) return false;
     let parsed = ipaddr.parse(address);
-    if (parsed.kind() === 'ipv6' && parsed.isIPv4MappedAddress()) {
-      parsed = parsed.toIPv4Address();
+    if (parsed.kind() === 'ipv6') {
+      // ipaddr.js classe ::/96 comme unicast alors que ces adresses IPv4
+      // compatibles peuvent atteindre une destination IPv4 locale ou privée.
+      if (parsed.match(IPV4_COMPATIBLE_IPV6[0], IPV4_COMPATIBLE_IPV6[1])) return false;
+      if (parsed.isIPv4MappedAddress()) {
+        parsed = parsed.toIPv4Address();
+      }
     }
     // Les ranges private, loopback, linkLocal, uniqueLocal, reserved,
     // carrierGradeNat, multicast et les mécanismes de transition sont refusés.

@@ -48,18 +48,16 @@ function createParticipantRouter({ service, pushService }) {
     res.json(req.participantContext.state);
   });
 
-  router.get('/:token/push-config', pushLimiter, (req, res, next) => {
-    if (req.participantContext.readOnly) {
-      return next(new AppError(403, 'Cette archive est en lecture seule.', 'game_archived'));
-    }
-    return res.json({ ok: true, ...pushService.getConfig() });
+  router.get('/:token/push-config', pushLimiter, (req, res) => {
+    return res.json({
+      ok: true,
+      ...pushService.getConfig(),
+      readOnly: req.participantContext.readOnly,
+    });
   });
 
-  router.post('/:token/push-subscription/status', pushLimiter, (req, res, next) => {
-    if (req.participantContext.readOnly) {
-      return next(new AppError(403, 'Cette archive est en lecture seule.', 'game_archived'));
-    }
-    const status = pushService.getSubscriptionStatus(req.participant.id, req.body);
+  router.post('/:token/push-subscription/status', pushLimiter, (req, res) => {
+    const status = pushService.getSubscriptionStatus(req.params.token, req.body);
     return res.json({ ok: true, status });
   });
 
@@ -70,15 +68,12 @@ function createParticipantRouter({ service, pushService }) {
     if (!pushService.enabled) {
       return next(new AppError(409, 'Les notifications push ne sont pas configurées.', 'push_disabled'));
     }
-    pushService.saveSubscription(req.participant.id, req.body);
+    pushService.saveSubscription(req.params.token, req.body);
     return res.json({ ok: true });
   });
 
-  router.delete('/:token/push-subscription', pushLimiter, (req, res, next) => {
-    if (req.participantContext.readOnly) {
-      return next(new AppError(403, 'Cette archive est en lecture seule.', 'game_archived'));
-    }
-    pushService.removeSubscription(req.participant.id, req.body);
+  router.delete('/:token/push-subscription', pushLimiter, (req, res) => {
+    pushService.removeSubscription(req.params.token, req.body);
     return res.json({ ok: true });
   });
 

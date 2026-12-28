@@ -1,5 +1,6 @@
 'use strict';
 
+const { createPublicKey } = require('node:crypto');
 const { isIP } = require('node:net');
 const webPush = require('web-push');
 const { AppError } = require('./errors');
@@ -39,15 +40,50 @@ function normalizeEndpoint(value, allowedOrigins = null, { checkDestination = tr
   return value;
 }
 
-function normalizeKey(value, field, maxLength) {
+function invalidKey(field) {
+  return new AppError(400, `${field} est invalide.`, 'validation_error');
+}
+
+function decodeKey(value, field, maxLength) {
   if (
     typeof value !== 'string'
     || value.length === 0
     || value.length > maxLength
     || !/^[A-Za-z0-9_-]+={0,2}$/.test(value)
   ) {
-    throw new AppError(400, `${field} est invalide.`, 'validation_error');
+    throw invalidKey(field);
   }
+  const decoded = Buffer.from(value, 'base64url');
+  if (decoded.toString('base64url') !== value.replace(/=+$/, '')) {
+    throw invalidKey(field);
+  }
+  return decoded;
+}
+
+function normalizeP256dh(value) {
+  const field = 'La clé publique push';
+  const decoded = decodeKey(value, field, 512);
+  if (decoded.length !== 65 || decoded[0] !== 0x04) throw invalidKey(field);
+
+  try {
+    createPublicKey({
+      format: 'jwk',
+      key: {
+        kty: 'EC',
+        crv: 'P-256',
+        x: decoded.subarray(1, 33).toString('base64url'),
+        y: decoded.subarray(33, 65).toString('base64url'),
+      },
+    });
+  } catch {
+    throw invalidKey(field);
+  }
+  return value;
+}
+
+function normalizeAuth(value) {
+  const field = 'Le secret d’authentification push';
+  if (decodeKey(value, field, 256).length !== 16) throw invalidKey(field);
   return value;
 }
 
@@ -57,8 +93,8 @@ function normalizeSubscription(value, allowedOrigins = null) {
   }
   return {
     endpoint: normalizeEndpoint(value.endpoint, allowedOrigins),
-    p256dh: normalizeKey(value.keys.p256dh, 'La clé publique push', 512),
-    auth: normalizeKey(value.keys.auth, 'Le secret d’authentification push', 256),
+    p256dh: normalizeP256dh(value.keys.p256dh),
+    auth: normalizeAuth(value.keys.auth),
   };
 }
 
@@ -92,6 +128,7 @@ class PushService {
     this.pending = new Set();
     this.processing = false;
     this.processScheduled = false;
+    this.closed = false;
 
     if (this.enabled) {
       this.client.setVapidDetails(
@@ -100,6 +137,31 @@ class PushService {
         config.vapid.privateKey,
       );
     }
+    this.purgeArchivedSubscriptions();
+  }
+
+  purgeArchivedSubscriptions() {
+    this.db.prepare(`
+      DELETE FROM push_subscriptions
+      WHERE EXISTS (
+        SELECT 1 FROM game_state WHERE id = 1 AND status = 'archived'
+      )
+    `).run();
+  }
+
+  purgeFinalSubscriptions(version, snapshotId) {
+    // La version et l’archive sont revérifiées au moment du DELETE : un reset
+    // pendant un envoi ne doit pas purge les abonnements de la nouvelle partie.
+    this.db.prepare(`
+      DELETE FROM push_subscriptions
+      WHERE EXISTS (
+        SELECT 1 FROM game_state
+        WHERE id = 1
+          AND status = 'archived'
+          AND version = ?
+          AND current_snapshot_id = ?
+      )
+    `).run(version, snapshotId ?? null);
   }
 
   getConfig() {
@@ -109,26 +171,30 @@ class PushService {
     };
   }
 
-  getSubscriptionStatus(participantId, value) {
+  getSubscriptionStatus(token, value) {
     const endpoint = normalizeEndpoint(value?.endpoint, null, { checkDestination: false });
-    const existing = this.db.prepare(
-      'SELECT participant_id FROM push_subscriptions WHERE endpoint = ?',
-    ).get(endpoint);
+    const existing = this.db.prepare(`
+      SELECT p.token
+      FROM push_subscriptions AS ps
+      JOIN participants AS p ON p.id = ps.participant_id
+      WHERE ps.endpoint = ?
+    `).get(endpoint);
     if (!existing) return 'none';
-    return existing.participant_id === participantId ? 'own' : 'conflict';
+    return existing.token === token ? 'own' : 'conflict';
   }
 
-  saveSubscription(participantId, value) {
+  saveSubscription(token, value) {
     const subscription = normalizeSubscription(value, this.allowedOrigins);
     const save = this.db.transaction(() => {
       const game = this.db.prepare('SELECT status FROM game_state WHERE id = 1').get();
       if (game.status !== 'active') {
         throw new AppError(409, 'Cette archive est en lecture seule.', 'game_archived');
       }
-      const participant = this.db.prepare('SELECT id FROM participants WHERE id = ?').get(participantId);
+      const participant = this.db.prepare('SELECT id FROM participants WHERE token = ?').get(token);
       if (!participant) {
         throw new AppError(404, 'Participant introuvable.', 'participant_not_found');
       }
+      const participantId = participant.id;
 
       const existing = this.db.prepare(
         'SELECT participant_id FROM push_subscriptions WHERE endpoint = ?',
@@ -179,22 +245,25 @@ class PushService {
     save.immediate();
   }
 
-  removeSubscription(participantId, value) {
+  removeSubscription(token, value) {
     const endpoint = normalizeEndpoint(value?.endpoint, null, { checkDestination: false });
     const remove = this.db.transaction(() => {
-      const existing = this.db.prepare(
-        'SELECT participant_id FROM push_subscriptions WHERE endpoint = ?',
-      ).get(endpoint);
+      const existing = this.db.prepare(`
+        SELECT ps.id, ps.participant_id, p.token
+        FROM push_subscriptions AS ps
+        JOIN participants AS p ON p.id = ps.participant_id
+        WHERE ps.endpoint = ?
+      `).get(endpoint);
       if (!existing) {
         throw new AppError(404, 'Abonnement push introuvable.', 'push_subscription_not_found');
       }
-      if (existing.participant_id !== participantId) {
+      if (existing.token !== token) {
         throw ownerConflict();
       }
       this.db.prepare(`
         DELETE FROM push_subscriptions
-        WHERE participant_id = ? AND endpoint = ?
-      `).run(participantId, endpoint);
+        WHERE id = ? AND participant_id = ? AND endpoint = ?
+      `).run(existing.id, existing.participant_id, endpoint);
     });
     remove.immediate();
   }
@@ -262,7 +331,22 @@ class PushService {
       return { id: recipient.id, status: 'sent' };
     } catch (error) {
       if ([404, 410].includes(error.statusCode)) {
-        this.db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(recipient.id);
+        // Ne supprime que la génération qui a réellement reçu ce 404/410 :
+        // un renouvellement pendant l’envoi doit survivre à l’ancienne réponse.
+        this.db.prepare(`
+          DELETE FROM push_subscriptions
+          WHERE id = ?
+            AND participant_id = ?
+            AND endpoint = ?
+            AND p256dh = ?
+            AND auth = ?
+        `).run(
+          recipient.id,
+          recipient.participant_id,
+          recipient.endpoint,
+          recipient.p256dh,
+          recipient.auth,
+        );
         return { id: recipient.id, status: 'expired' };
       }
       this.logger.error(`Notification push non envoyée (statut ${error.statusCode || 'inconnu'}).`);
@@ -274,23 +358,29 @@ class PushService {
     const game = this.db.prepare('SELECT version FROM game_state WHERE id = 1').get();
     if (game.version !== item.version) return [];
 
-    const content = this.getEventContent(item.event);
-    if (!content) return [];
-    const recipients = this.listRecipients(content.excludeParticipantId);
-    const results = new Array(recipients.length);
-    let nextIndex = 0;
+    try {
+      const content = this.getEventContent(item.event);
+      if (!content) return [];
+      const recipients = this.listRecipients(content.excludeParticipantId);
+      const results = new Array(recipients.length);
+      let nextIndex = 0;
 
-    const worker = async () => {
-      while (nextIndex < recipients.length) {
-        const index = nextIndex;
-        nextIndex += 1;
-        results[index] = await this.sendToRecipient(recipients[index], content);
+      const worker = async () => {
+        while (nextIndex < recipients.length) {
+          const index = nextIndex;
+          nextIndex += 1;
+          results[index] = await this.sendToRecipient(recipients[index], content);
+        }
+      };
+
+      const workerCount = Math.min(this.limits.concurrency, recipients.length);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      return results;
+    } finally {
+      if (item.event.type === 'game-finalized') {
+        this.purgeFinalSubscriptions(item.version, item.event.snapshotId);
       }
-    };
-
-    const workerCount = Math.min(this.limits.concurrency, recipients.length);
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
-    return results;
+    }
   }
 
   scheduleProcessing() {
@@ -330,16 +420,28 @@ class PushService {
     });
   }
 
+  close() {
+    this.closed = true;
+  }
+
   handleEvent(event) {
-    if (!this.enabled) return Promise.resolve([]);
+    // Une seule lecture bornée évite de réutiliser des identifiants après un reset.
+    // Les notifications best-effort devenues obsolètes sont ignorées dans deliverEvent().
+    const version = this.db.prepare('SELECT version FROM game_state WHERE id = 1').get().version;
+    if (this.closed || !this.enabled) {
+      if (event.type === 'game-finalized') {
+        this.purgeFinalSubscriptions(version, event.snapshotId);
+      }
+      return Promise.resolve([]);
+    }
     if (this.pending.size >= this.limits.queueLimit) {
+      if (event.type === 'game-finalized') {
+        this.purgeFinalSubscriptions(version, event.snapshotId);
+      }
       this.logger.error('File de notifications push pleine : événement ignoré.');
       return Promise.resolve({ status: 'dropped', reason: 'queue_full' });
     }
 
-    // Une seule lecture bornée évite de réutiliser des identifiants après un reset.
-    // Les notifications best-effort devenues obsolètes sont ignorées dans deliverEvent().
-    const version = this.db.prepare('SELECT version FROM game_state WHERE id = 1').get().version;
     return new Promise((resolve, reject) => {
       const item = { event, version, resolve, reject };
       this.queue.push(item);
