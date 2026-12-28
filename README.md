@@ -96,7 +96,13 @@ npx web-push generate-vapid-keys
 
 Renseignez ensuite `VAPID_PUBLIC_KEY` et `VAPID_PRIVATE_KEY` dans l’environnement. `VAPID_SUBJECT` doit être une URL `https:` ou une adresse `mailto:` valide. Par défaut, `BASE_URL` est utilisée lorsqu’elle est en HTTPS ; avec une `BASE_URL` HTTP sur le loopback, il faut définir explicitement `VAPID_SUBJECT`, par exemple `VAPID_SUBJECT=mailto:admin@example.fr`, sinon le démarrage est refusé. Redémarrez l’application après toute modification. La clé privée doit rester secrète et ne doit jamais être commitée.
 
-Pour limiter les fournisseurs utilisables, définissez `PUSH_ALLOWED_ORIGINS` avec des origines HTTPS exactes séparées par des virgules, par exemple `https://fcm.googleapis.com,https://updates.push.services.mozilla.com`. Cette allowlist est vérifiée à l’enregistrement et à chaque envoi. Sans allowlist, les destinations publiques restent possibles, mais `localhost`, les IP locales/privées et les adresses non publiques sont refusés. Chaque envoi utilise une nouvelle connexion dont la résolution DNS est filtrée, ce qui bloque aussi les rebonds DNS vers une adresse interne. En complément, il est recommandé de restreindre les connexions sortantes du conteneur par pare-feu ou proxy vers les fournisseurs nécessaires.
+Pour limiter les fournisseurs utilisables, définissez `PUSH_ALLOWED_ORIGINS` avec des origines HTTPS exactes ou des motifs de sous-domaines `https://*.domaine.tld`, séparés par des virgules. Par exemple, pour les fournisseurs courants :
+
+```dotenv
+PUSH_ALLOWED_ORIGINS=https://fcm.googleapis.com,https://updates.push.services.mozilla.com,https://*.push.apple.com,https://*.notify.windows.com
+```
+
+Ne conservez que les fournisseurs utilisés par vos participants. Un motif `*.domaine.tld` autorise ses sous-domaines, mais pas le domaine racine, et ne change pas le port autorisé. Il est utile notamment pour les instances Apple et les endpoints régionaux WNS d’Edge sous Windows. Les motifs ne désactivent jamais les contrôles anti-SSRF : `localhost`, les IP locales/privées et les adresses non publiques restent refusés, et chaque envoi utilise une nouvelle connexion dont la résolution DNS est filtrée contre les rebonds DNS. Cette allowlist est vérifiée à l’enregistrement et à chaque envoi. Sans allowlist, les destinations publiques restent possibles. En complément, il est recommandé de restreindre les connexions sortantes du conteneur par pare-feu ou proxy vers les fournisseurs nécessaires.
 
 Sur la page d’une partie active, le bouton **« Activer les notifications »** apparaît si le navigateur et la configuration le permettent. Le participant doit accepter la demande de permission du navigateur et confirmer explicitement l’association de l’appareil à son lien. Un endpoint n’appartient qu’à une seule identité : s’il est déjà associé à un autre lien, un autre profil de navigateur est nécessaire. La désactivation n’est proposée qu’après confirmation de cette propriété. HTTPS est obligatoire hors loopback local ; sur iPhone et iPad, le site doit être ajouté à l’écran d’accueil.
 
@@ -187,7 +193,7 @@ Les liens participants sont limités par jeton, mais les échecs de connexion ad
 | `VAPID_PUBLIC_KEY` | vide | Clé publique Web Push ; à définir avec la clé privée |
 | `VAPID_PRIVATE_KEY` | vide | Clé privée Web Push secrète ; à définir avec la clé publique |
 | `VAPID_SUBJECT` | `BASE_URL` si HTTPS, sinon obligatoire | Contact `mailto:` ou URL `https:` valide ; explicite obligatoire avec une `BASE_URL` HTTP |
-| `PUSH_ALLOWED_ORIGINS` | vide | Origines HTTPS exactes autorisées pour les endpoints push, séparées par des virgules |
+| `PUSH_ALLOWED_ORIGINS` | vide | Origines HTTPS exactes ou motifs `https://*.domaine.tld` autorisés pour les endpoints push, séparés par des virgules |
 | `NODE_ENV` | `development` | Active les réglages de production avec `production` |
 
 ## Tests

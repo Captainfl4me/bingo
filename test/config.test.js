@@ -110,6 +110,10 @@ test('les origines push autorisées sont normalisées et validées', () => {
     parsePushAllowedOrigins('https://push.test/, https://fcm.googleapis.com,https://push.test'),
     ['https://push.test', 'https://fcm.googleapis.com'],
   );
+  assert.deepEqual(
+    parsePushAllowedOrigins('https://*.Push.Apple.com:443,https://*.push.apple.com,https://*.notify.windows.com:8443'),
+    ['https://*.push.apple.com', 'https://*.notify.windows.com:8443'],
+  );
   assert.equal(loadConfig({
     NODE_ENV: 'test',
     BASE_URL: 'https://bingo.test',
@@ -122,6 +126,16 @@ test('les origines push autorisées sont normalisées et validées', () => {
     'https://push.test/?query=1',
     'https://user:secret@push.test',
     'https://push.test,,https://other.test',
+    'https://*',
+    'https://foo.*.example.com',
+    'https://*.*.example.com',
+    'https://*..example.com',
+    'https://*.example..com',
+    'https://*.example.com/path',
+    'https://*.example.com?query=1',
+    'https://*.example.com.',
+    'http://*.example.com',
+    'https://user:secret@*.example.com',
     'not-a-url',
   ]) {
     assert.throws(() => parsePushAllowedOrigins(value), /PUSH_ALLOWED_ORIGINS/, value);

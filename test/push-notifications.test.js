@@ -359,6 +359,39 @@ test('les destinations locales, privées et hors allowlist sont refusées par HT
   assert.equal(restrictedContext.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 1);
 });
 
+test('les motifs de sous-domaines sont appliqués aux abonnements HTTP', async (t) => {
+  const context = createPushContext(t, null, {}, {
+    PUSH_ALLOWED_ORIGINS: 'https://*.push.apple.com,https://*.notify.windows.com',
+  });
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+
+  await subscribe(context, alice, 'https://web.push.apple.com/Qabc');
+  await subscribe(context, alice, 'https://wns2-db5p.notify.windows.com/w/?token=abc');
+  assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 2);
+
+  for (const endpoint of [
+    'https://push.apple.com/Qabc',
+    'https://web.push.apple.com.evil.test/Qabc',
+    'https://wns2-db5p.notify.windows.com.evil.test/w/',
+  ]) {
+    await request(context.app)
+      .put(`/p/${alice.token}/push-subscription`)
+      .set('Accept', 'application/json')
+      .send(makeSubscription(endpoint))
+      .expect(403)
+      .expect((response) => assert.equal(response.body.error.code, 'push_endpoint_not_allowed'));
+  }
+  assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 2);
+
+  context.service.updateGrid('Grille wildcard', makeLabels());
+  await flushDeliveries(context);
+  assert.deepEqual(context.calls.map((call) => call.subscription.endpoint).sort(), [
+    'https://web.push.apple.com/Qabc',
+    'https://wns2-db5p.notify.windows.com/w/?token=abc',
+  ]);
+  assert.equal(context.errors.length, 0);
+});
+
 test('la destination est revérifiée à l’envoi avec un agent filtré sans keep-alive', async (t) => {
   const context = createPushContext(t, null, {}, {
     PUSH_ALLOWED_ORIGINS: 'https://push.test',

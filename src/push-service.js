@@ -14,6 +14,46 @@ const DEFAULT_LIMITS = Object.freeze({
   sendTimeoutMs: 10000,
 });
 
+function isOriginAllowed(url, allowedOrigins) {
+  if (!allowedOrigins) return true;
+
+  return allowedOrigins.some((allowed) => {
+    if (typeof allowed !== 'string') return false;
+    if (!allowed.includes('*')) return url.origin === allowed;
+    if (!/^https:\/\/\*\./i.test(allowed)) return false;
+
+    try {
+      const pattern = new URL(allowed.replace(/^https:\/\/\*\./i, 'https://wildcard.'));
+      const suffix = pattern.hostname.startsWith('wildcard.')
+        ? pattern.hostname.slice('wildcard.'.length)
+        : '';
+      if (
+        pattern.protocol !== 'https:'
+        || pattern.pathname !== '/'
+        || pattern.search
+        || pattern.hash
+        || pattern.username
+        || pattern.password
+        || !suffix
+        || suffix.startsWith('.')
+        || suffix.includes('..')
+        || suffix.endsWith('.')
+      ) {
+        return false;
+      }
+
+      const port = url.port || '443';
+      const patternPort = pattern.port || '443';
+      return url.protocol === 'https:'
+        && port === patternPort
+        && url.hostname.length > suffix.length + 1
+        && url.hostname.endsWith(`.${suffix}`);
+    } catch {
+      return false;
+    }
+  });
+}
+
 function normalizeEndpoint(value, allowedOrigins = null, { checkDestination = true } = {}) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 4096) {
     throw new AppError(400, 'Le point d’accès push est invalide.', 'validation_error');
@@ -30,7 +70,7 @@ function normalizeEndpoint(value, allowedOrigins = null, { checkDestination = tr
   }
 
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
-  const originAllowed = !allowedOrigins || allowedOrigins.includes(url.origin);
+  const originAllowed = isOriginAllowed(url, allowedOrigins);
   const hostnameAllowed = hostname !== 'localhost'
     && !hostname.endsWith('.localhost')
     && (isIP(hostname) === 0 || isPublicAddress(hostname));

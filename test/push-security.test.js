@@ -95,6 +95,61 @@ test('les endpoints appliquent allowlist, localhost et IP privées', () => {
   }
 });
 
+test('les motifs de sous-domaines sont stricts sur le suffixe et le port', () => {
+  const allowed = [
+    'https://fcm.googleapis.com',
+    'https://*.push.apple.com',
+    'https://*.notify.windows.com',
+    'https://*.example.com:8443',
+  ];
+  for (const value of [
+    'https://fcm.googleapis.com/fcm/send/abc',
+    'https://web.push.apple.com/Qabc',
+    'https://web.push.apple.com:443/Qabc',
+    'https://deep.web.push.apple.com/Qabc',
+    'https://wns2-db5p.notify.windows.com/w/?token=abc',
+    'https://push.example.com:8443/socket',
+  ]) {
+    assert.equal(normalizeEndpoint(value, allowed), value, value);
+  }
+
+  for (const value of [
+    'https://push.apple.com/Qabc',
+    'https://evilpush.apple.com/Qabc',
+    'https://web.push.apple.com.evil.test/Qabc',
+    'https://web.push.apple.com:444/Qabc',
+    'https://notify.windows.com/w/',
+    'https://wns2-db5p.notify.windows.com.evil.test/w/',
+    'https://push.example.com/socket',
+    'https://push.example.com:444/socket',
+    'https://fcm.googleapis.com.evil.test/fcm/send',
+  ]) {
+    assert.throws(
+      () => normalizeEndpoint(value, allowed),
+      (error) => error.code === 'push_endpoint_not_allowed',
+      value,
+    );
+  }
+
+  for (const pattern of ['https://*', 'https://*..example.com', 'https://*.example..com']) {
+    assert.throws(
+      () => normalizeEndpoint('https://web.push.apple.com/Qabc', [pattern]),
+      (error) => error.code === 'push_endpoint_not_allowed',
+      pattern,
+    );
+  }
+});
+
+test('les motifs ne désactivent ni localhost ni le filtrage des IP privées', () => {
+  for (const value of ['https://foo.localhost/push', 'https://127.0.0.1/push']) {
+    assert.throws(
+      () => normalizeEndpoint(value, ['https://*.localhost', 'https://*.127.0.0.1']),
+      (error) => error.code === 'push_endpoint_not_allowed',
+      value,
+    );
+  }
+});
+
 test('le lookup de connexion filtre les réponses DNS mixtes', async () => {
   const lookup = createPublicLookup((hostname, options, callback) => {
     callback(null, [

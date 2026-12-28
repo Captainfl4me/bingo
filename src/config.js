@@ -33,9 +33,14 @@ function parsePushAllowedOrigins(value) {
 
   const entries = value.split(',').map((entry) => entry.trim());
   const origins = entries.map((entry) => {
+    const wildcard = /^https:\/\/\*\./i.test(entry);
+    if (entry.includes('*') && (!wildcard || entry.indexOf('*') !== entry.lastIndexOf('*'))) {
+      throw new Error('PUSH_ALLOWED_ORIGINS contient une origine invalide.');
+    }
+
     let url;
     try {
-      url = new URL(entry);
+      url = new URL(wildcard ? entry.replace(/^https:\/\/\*\./i, 'https://wildcard.') : entry);
     } catch {
       throw new Error('PUSH_ALLOWED_ORIGINS contient une origine invalide.');
     }
@@ -47,8 +52,21 @@ function parsePushAllowedOrigins(value) {
       || url.hash
       || url.username
       || url.password
+      || (wildcard && (
+        !url.hostname.startsWith('wildcard.')
+        || url.hostname.endsWith('.')
+        || url.hostname.length === 'wildcard.'.length
+      ))
     ) {
       throw new Error('PUSH_ALLOWED_ORIGINS exige des origines HTTPS sans chemin, query string ni fragment.');
+    }
+
+    if (wildcard) {
+      const suffix = url.hostname.slice('wildcard.'.length);
+      if (suffix.startsWith('.') || suffix.includes('..')) {
+        throw new Error('PUSH_ALLOWED_ORIGINS contient une origine invalide.');
+      }
+      return `https://*.${suffix}${url.port ? `:${url.port}` : ''}`;
     }
     return url.origin;
   });
