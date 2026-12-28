@@ -53,6 +53,16 @@ const SCHEMA = `
     PRIMARY KEY (snapshot_id, participant_id)
   );
 
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (participant_id, endpoint)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_marks_cell_id ON marks(cell_id);
   CREATE INDEX IF NOT EXISTS idx_participants_token ON participants(token);
   CREATE INDEX IF NOT EXISTS idx_snapshots_created_at ON snapshots(created_at);

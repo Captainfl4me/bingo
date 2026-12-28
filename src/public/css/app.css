@@ -739,6 +739,53 @@ button.secondary.danger-button:hover {
   font-size: 0.75rem;
 }
 
+.push-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #dbe3ef;
+  border-radius: 0.85rem;
+  background: #f8faff;
+}
+
+.push-panel[hidden] {
+  display: none !important;
+}
+
+.push-panel h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.push-panel p {
+  margin: 0.2rem 0 0;
+  color: var(--muted-color);
+  font-size: 0.8rem;
+}
+
+.push-panel button {
+  width: auto;
+  min-height: 2.75rem;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.75rem;
+}
+
+@media (max-width: 600px) {
+  .push-panel {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .push-panel button {
+    width: 100%;
+  }
+}
+
 .bingo-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

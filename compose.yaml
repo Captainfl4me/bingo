@@ -14,6 +14,9 @@ services:
       BASE_URL: ${BASE_URL:?Renseignez BASE_URL dans le fichier .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Renseignez ADMIN_PASSWORD dans le fichier .env}
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
     ports:
       # Le reverse proxy de l’hôte joint 127.0.0.1:3000.
       # Si votre proxy est lui-même un container, utilisez plutôt un réseau Docker commun.

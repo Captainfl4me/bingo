@@ -50,6 +50,17 @@ function loadConfig(env = process.env) {
     trustProxy = env.TRUST_PROXY === 'true' ? true : env.TRUST_PROXY;
   }
 
+  if (Boolean(env.VAPID_PUBLIC_KEY) !== Boolean(env.VAPID_PRIVATE_KEY)) {
+    throw new Error('VAPID_PUBLIC_KEY et VAPID_PRIVATE_KEY doivent être définis ensemble.');
+  }
+  const vapid = env.VAPID_PUBLIC_KEY
+    ? {
+      publicKey: env.VAPID_PUBLIC_KEY,
+      privateKey: env.VAPID_PRIVATE_KEY,
+      subject: env.VAPID_SUBJECT || baseUrl,
+    }
+    : null;
+
   return {
     nodeEnv,
     isProduction: nodeEnv === 'production',
@@ -58,6 +69,7 @@ function loadConfig(env = process.env) {
     adminPassword,
     dataDir: path.resolve(env.DATA_DIR || path.join(process.cwd(), 'data')),
     trustProxy,
+    vapid,
   };
 }
 

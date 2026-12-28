@@ -229,7 +229,7 @@ test('la suppression HTTP de l’archive courante redirige vers le nouveau bingo
   assert.match(admin.text, /L’archive a été supprimée et un nouveau bingo a été démarré/);
 });
 
-test('la migration ajoute l’historique sans perdre une base existante', (t) => {
+test('la migration ajoute l’historique et Web Push sans perdre une base existante', (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-legacy-'));
   const filename = path.join(dataDir, 'bingo.db');
   const legacy = new Database(filename);
@@ -282,6 +282,7 @@ test('la migration ajoute l’historique sans perdre une base existante', (t) =>
   assert.equal(service.getGame().title, 'Partie existante');
   assert.equal(service.getGame().version, 7);
   assert.equal(service.getGame().status, 'active');
+  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'push_subscriptions'").get().name, 'push_subscriptions');
   assert.equal(service.getPublicState().cells.length, 25);
   assert.equal(service.getPublicState().participants.length, 1);
   assert.equal(service.getPublicState().cells[0].marks.length, 1);

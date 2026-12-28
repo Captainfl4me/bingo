@@ -13,6 +13,7 @@ Application web simple pour compléter une **grille de bingo 5 × 5 commune**. C
 - Couleur modifiable par chaque participant depuis son lien personnel, sans compte ni intervention de l’organisateur.
 - Cochage et décochage limité au participant connecté par son lien.
 - Synchronisation toutes les 2,5 secondes et après chaque action.
+- Notifications Web Push optionnelles, avec consentement du participant.
 - Formulaires POST utilisables sans JavaScript.
 - Interface responsive basée sur **Pico CSS**, servi localement.
 - Persistance SQLite et déploiement Docker non root.
@@ -26,6 +27,7 @@ La détection automatique d’une ligne gagnante n’est pas incluse.
 - Node.js 22, Express 5, EJS
 - SQLite / `better-sqlite3`
 - Pico CSS 2 et JavaScript vanilla
+- Web Push avec `web-push` et service worker
 - Helmet, sessions administrateur et limitation de débit des connexions
 - Tests `node:test` et Supertest
 
@@ -83,6 +85,22 @@ La page **Historique des bingos** liste toutes les archives. Chaque archive peut
 - supprimer **l’archive courante** démarre aussi un nouveau bingo et révoque les liens de l’archive supprimée.
 
 Les instantanés ne contiennent aucun jeton en clair. Seuls des hashes SHA-256 sont conservés pour retrouver les archives associées aux anciens liens.
+
+## Notifications push
+
+Les notifications sont désactivées tant que les clés VAPID ne sont pas configurées. Pour les activer, générez une paire de clés depuis le dépôt :
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+Renseignez ensuite `VAPID_PUBLIC_KEY` et `VAPID_PRIVATE_KEY` dans l’environnement. `VAPID_SUBJECT` accepte une adresse `mailto:` ou une URL de contact ; à défaut, `BASE_URL` est utilisée. Redémarrez l’application après toute modification. La clé privée doit rester secrète et ne doit jamais être commitée.
+
+Sur la page d’une partie active, le bouton **« Activer les notifications »** apparaît si le navigateur et la configuration le permettent. Le participant doit accepter la demande de permission du navigateur. Le bouton permet également de désactiver les notifications sur cet appareil. HTTPS est obligatoire hors loopback local ; sur iPhone et iPad, le site doit être ajouté à l’écran d’accueil.
+
+Les participants sont notifiés lorsqu’un autre participant coche ou décoche une case, lorsque l’organisateur modifie la grille ou réinitialise les cochages, et lorsque la partie se termine. L’auteur d’un cochage ne reçoit pas sa propre notification. Les envois sont effectués en arrière-plan : une indisponibilité du service push ne bloque pas les actions sur la grille.
+
+La charge Web Push est chiffrée entre le serveur et le navigateur. Le lien personnel figure uniquement dans les données utilisées pour ouvrir la grille au clic, jamais dans le texte visible de la notification. Le service worker refuse toute URL externe. Les abonnements sont liés au participant actif, supprimés avec lui ou lors d’un nouveau bingo, et retirés lorsque le service push les signale comme expirés.
 
 ## Docker
 
@@ -162,6 +180,9 @@ Les liens participants sont limités par jeton, mais les échecs de connexion ad
 | `ADMIN_PASSWORD` | `dev-admin-password-change-me` hors production | Mot de passe du formulaire `/admin/login` ; obligatoire et 12 caractères minimum en production |
 | `DATA_DIR` | `./data`, ou `/data` dans Docker | Dossier du fichier `bingo.db` |
 | `TRUST_PROXY` | `false` | Proxy de confiance Express (`true`, IP, réseau ou `false`) |
+| `VAPID_PUBLIC_KEY` | vide | Clé publique Web Push ; à définir avec la clé privée |
+| `VAPID_PRIVATE_KEY` | vide | Clé privée Web Push secrète ; à définir avec la clé publique |
+| `VAPID_SUBJECT` | `BASE_URL` | Contact `mailto:` ou URL utilisé pour identifier l’expéditeur push |
 | `NODE_ENV` | `development` | Active les réglages de production avec `production` |
 
 ## Tests
@@ -197,9 +218,10 @@ src/
   admin-auth.js          Mot de passe admin et sessions en mémoire
   db.js                  Schéma et initialisation SQLite
   game-service.js        Règles métier et transactions
+  push-service.js        Abonnements et envois Web Push
   routes/                Administration et participants
   views/                 Pages et partiels EJS
-  public/                Thème et JavaScript client
+  public/                Thème, JavaScript client et service worker
 test/                    Tests métier et HTTP
 Dockerfile               Image de production non root
 compose.yaml             Exemple de déploiement

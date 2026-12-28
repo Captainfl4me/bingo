@@ -14,7 +14,7 @@ function makeLabels(prefix = 'Case') {
   return Array.from({ length: 25 }, (_, index) => `${prefix} ${index + 1}`);
 }
 
-function createTestContext(t, envOverrides = {}) {
+function createTestContext(t, envOverrides = {}, appOverrides = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-test-'));
   const config = loadConfig({
     NODE_ENV: 'test',
@@ -31,6 +31,7 @@ function createTestContext(t, envOverrides = {}) {
     config,
     db,
     logger: { error: (error) => errors.push(error) },
+    ...appOverrides,
   });
 
   t.after(() => {

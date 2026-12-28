@@ -53,6 +53,30 @@ test('la production impose HTTPS sauf pour un test local en loopback', () => {
   assert.equal(local.baseUrl, 'http://127.0.0.1:3100');
 });
 
+test('les clés VAPID sont optionnelles mais doivent être configurées ensemble', () => {
+  const base = { NODE_ENV: 'test', BASE_URL: 'https://bingo.test' };
+  assert.equal(loadConfig(base).vapid, null);
+  assert.throws(() => loadConfig({ ...base, VAPID_PUBLIC_KEY: 'publique' }), /définis ensemble/);
+  assert.throws(() => loadConfig({ ...base, VAPID_PRIVATE_KEY: 'privée' }), /définis ensemble/);
+
+  const configured = loadConfig({
+    ...base,
+    VAPID_PUBLIC_KEY: 'publique',
+    VAPID_PRIVATE_KEY: 'privée',
+    VAPID_SUBJECT: 'mailto:admin@bingo.test',
+  });
+  assert.deepEqual(configured.vapid, {
+    publicKey: 'publique',
+    privateKey: 'privée',
+    subject: 'mailto:admin@bingo.test',
+  });
+  assert.equal(loadConfig({
+    ...base,
+    VAPID_PUBLIC_KEY: 'publique',
+    VAPID_PRIVATE_KEY: 'privée',
+  }).vapid.subject, 'https://bingo.test');
+});
+
 test('les couleurs générées restent des couleurs hex avec un texte contrasté', () => {
   for (const index of [0, 11, 12, 30, 100]) {
     const color = colorForIndex(index);

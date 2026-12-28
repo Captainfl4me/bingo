@@ -4,14 +4,27 @@ const path = require('node:path');
 const express = require('express');
 const helmet = require('helmet');
 const { GameService } = require('./game-service');
+const { PushService } = require('./push-service');
 const { AppError } = require('./errors');
 const { wantsJson, sameOriginOnly } = require('./http');
 const { createAdminRouter } = require('./routes/admin');
 const { createParticipantRouter } = require('./routes/participant');
 
-function createApp({ config, db, logger = console }) {
+function createApp({ config, db, logger = console, pushClient }) {
   const app = express();
-  const service = new GameService(db);
+  const pushService = new PushService({ db, config, logger, client: pushClient });
+  const service = new GameService(db, {
+    onEvent: (event) => {
+      try {
+        const handling = pushService.handleEvent(event);
+        if (handling && typeof handling.catch === 'function') {
+          handling.catch((error) => logger.error(error));
+        }
+      } catch (error) {
+        logger.error(error);
+      }
+    },
+  });
   const publicDir = path.join(__dirname, 'public');
   const picoCss = path.join(
     path.dirname(require.resolve('@picocss/pico/package.json')),
@@ -49,6 +62,11 @@ function createApp({ config, db, logger = console }) {
   app.get('/favicon.svg', (req, res) => {
     res.sendFile(path.join(publicDir, 'favicon.svg'), { maxAge: config.isProduction ? '1d' : 0 });
   });
+  app.get('/sw.js', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Service-Worker-Allowed', '/');
+    res.sendFile(path.join(publicDir, 'sw.js'));
+  });
   app.get('/vendor/pico/pico.min.css', (req, res) => {
     res.sendFile(picoCss, { maxAge: config.isProduction ? '1d' : 0 });
   });
@@ -64,6 +82,7 @@ function createApp({ config, db, logger = console }) {
     next();
   });
   app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+  app.use(express.json({ limit: '32kb' }));
   app.use(sameOriginOnly(config.baseUrl));
 
   app.get('/health', (req, res) => {
@@ -79,7 +98,7 @@ function createApp({ config, db, logger = console }) {
     res.render('home', { title: 'Bingo partagé', script: null });
   });
   app.use('/admin', createAdminRouter({ service, config }));
-  app.use('/p', createParticipantRouter({ service }));
+  app.use('/p', createParticipantRouter({ service, pushService }));
 
   app.use((req, res, next) => {
     next(new AppError(404, 'Page introuvable.', 'not_found'));

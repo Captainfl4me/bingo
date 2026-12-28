@@ -66,8 +66,13 @@ function presentSnapshot(row, { includeState = false } = {}) {
 }
 
 class GameService {
-  constructor(db) {
+  constructor(db, { onEvent = null } = {}) {
     this.db = db;
+    this.onEvent = onEvent;
+  }
+
+  emit(event) {
+    if (this.onEvent) this.onEvent(event);
   }
 
   getGame() {
@@ -260,6 +265,7 @@ class GameService {
     });
 
     update.immediate();
+    this.emit({ type: 'grid-updated' });
     return this.getPublicState();
   }
 
@@ -370,7 +376,16 @@ class GameService {
       return { marked, changed: true, version: this.getGame().version };
     });
 
-    return set.immediate();
+    const result = set.immediate();
+    if (result.changed) {
+      this.emit({
+        type: 'mark-changed',
+        participantId,
+        cellId,
+        marked: result.marked,
+      });
+    }
+    return result;
   }
 
   resetMarks() {
@@ -380,6 +395,7 @@ class GameService {
       this.touch();
     });
     reset.immediate();
+    this.emit({ type: 'marks-reset' });
     return this.getGame().version;
   }
 
@@ -420,7 +436,9 @@ class GameService {
       return snapshotId;
     });
 
-    return this.getSnapshot(finalize.immediate());
+    const snapshot = this.getSnapshot(finalize.immediate());
+    this.emit({ type: 'game-finalized', snapshotId: snapshot.id });
+    return snapshot;
   }
 
   listSnapshots() {
