@@ -40,9 +40,9 @@
       <p class="eyebrow">État figé</p>
       <h2 id="final-grid-heading">La grille finale</h2>
     </div>
-    <span class="counter">25 cases</span>
+    <span class="counter"><%= state.gridSize %> × <%= state.gridSize %> · <%= state.cells.length %> cases</span>
   </div>
-  <ol class="bingo-grid bingo-grid--readonly" aria-label="Grille finale en lecture seule">
+  <ol class="bingo-grid bingo-grid--readonly" style="--grid-size: <%= state.gridSize %>" aria-label="Grille finale en lecture seule">
     <% state.cells.forEach((cell) => { %>
       <li class="bingo-grid__item">
         <div class="bingo-cell bingo-cell--static<%= cell.marks.length > 0 ? ' has-marks' : '' %>">

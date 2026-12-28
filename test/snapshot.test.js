@@ -71,6 +71,7 @@ test('la clôture conserve un état final complet sans jeton et bloque les modif
   assert.throws(() => service.setParticipantColor(alice.id, '#FF0000'), { status: 409, code: 'game_archived' });
   assert.throws(() => service.addParticipant('Eve'), { status: 409, code: 'game_archived' });
   assert.throws(() => service.updateGrid('Autre', makeLabels('Autre')), { status: 409, code: 'game_archived' });
+  assert.throws(() => service.setGridSize(4), { status: 409, code: 'game_archived' });
   assert.throws(() => service.resetMarks(), { status: 409, code: 'game_archived' });
   assert.throws(() => service.finalizeGame(), { status: 409, code: 'game_archived' });
   assert.throws(() => service.getSnapshot(9999), { status: 404, code: 'snapshot_not_found' });
@@ -80,6 +81,90 @@ test('la clôture conserve un état final complet sans jeton et bloque les modif
   assert.equal(aliceContext.snapshotId, snapshot.id);
   assert.equal(aliceContext.participant.name, 'Alice');
   assert.equal(aliceContext.state.title, 'Bingo du samedi');
+});
+
+test('une archive conserve la taille de grille et la restitution sans grid_size utilise les cases', async (t) => {
+  const context = createTestContext(t);
+  const { service, db, app } = context;
+  service.setGridSize(4);
+  service.updateGrid('Bingo 4×4', makeLabels('Case', 16));
+  const alice = service.addParticipant('Alice');
+  service.setMark(alice.id, service.getPublicState().cells[0].id, true);
+
+  const snapshot = service.finalizeGame();
+  assert.equal(snapshot.gridSize, 4);
+  assert.equal(snapshot.state.gridSize, 4);
+  assert.equal(snapshot.state.cells.length, 16);
+
+  const adminSession = await adminClient(context);
+  const detail = await adminSession.get(`${context.adminPath}/snapshots/${snapshot.id}`).expect(200);
+  assert.match(detail.text, /--grid-size: 4/);
+  assert.match(detail.text, /4 × 4 · 16 cases/);
+
+  const participantPage = await request(app).get(`/p/${alice.token}`).expect(200);
+  assert.match(participantPage.text, /--grid-size: 4/);
+  assert.match(participantPage.text, /data-grid-size="4"/);
+
+  const stored = JSON.parse(db.prepare('SELECT state_json FROM snapshots WHERE id = ?').get(snapshot.id).state_json);
+  delete stored.gridSize;
+  db.prepare('UPDATE snapshots SET state_json = ? WHERE id = ?')
+    .run(JSON.stringify(stored), snapshot.id);
+
+  const legacy = service.getSnapshot(snapshot.id);
+  assert.equal(legacy.gridSize, 4);
+  assert.equal(legacy.state.gridSize, 4);
+  assert.equal(service.resolveParticipant(alice.token).state.gridSize, 4);
+});
+
+test('une archive avec une grille incohérente, non carrée ou hors limites est refusée explicitement', (t) => {
+  const context = createTestContext(t);
+  const { service, db } = context;
+  service.setGridSize(4);
+  const snapshot = service.finalizeGame();
+  const valid = JSON.parse(db.prepare('SELECT state_json FROM snapshots WHERE id = ?').get(snapshot.id).state_json);
+  const cells = (count) => Array.from({ length: count }, (_, index) => ({
+    ...valid.cells[index % valid.cells.length],
+    position: index + 1,
+  }));
+  const invalidStates = [
+    ['taille stockée non entière', { ...valid, gridSize: 4.5 }],
+    ['taille stockée trop petite', { ...valid, gridSize: 2, cells: cells(4) }],
+    ['taille stockée trop grande', { ...valid, gridSize: 8, cells: cells(64) }],
+    ['taille stockée différente du nombre de cases', { ...valid, gridSize: 5 }],
+    ['racine carrée non entière', { ...valid, gridSize: undefined, cells: cells(15) }],
+    ['racine carrée hors limites', { ...valid, gridSize: undefined, cells: cells(4) }],
+    ['cases absentes', { ...valid, cells: null }],
+  ];
+
+  for (const [name, state] of invalidStates) {
+    const stored = { ...state };
+    if (stored.gridSize === undefined) delete stored.gridSize;
+    db.prepare('UPDATE snapshots SET state_json = ? WHERE id = ?')
+      .run(JSON.stringify(stored), snapshot.id);
+    assert.throws(
+      () => service.getSnapshot(snapshot.id),
+      { status: 500, code: 'snapshot_invalid' },
+      name,
+    );
+  }
+});
+
+test('le HTTP refuse un changement de taille sur une partie archivée', async (t) => {
+  const context = createTestContext(t);
+  const adminSession = await adminClient(context);
+  await adminSession.post(`${context.adminPath}/finalize`).expect(303);
+  const version = context.service.getGame().version;
+
+  const response = await adminSession
+    .post(`${context.adminPath}/grid-size`)
+    .type('form')
+    .set('Accept', 'application/json')
+    .send({ size: '4' })
+    .expect(409);
+  assert.equal(response.body.error.code, 'game_archived');
+  assert.equal(context.service.getGame().version, version);
+  assert.equal(context.service.getGame().gridSize, 5);
+  assert.equal(context.errors.length, 0);
 });
 
 test('un nouveau bingo préserve les archives et les anciens liens en lecture seule', (t) => {
@@ -278,7 +363,7 @@ test('la suppression HTTP de l’archive courante redirige vers le nouveau bingo
   assert.match(admin.text, /L’archive a été supprimée et un nouveau bingo a été démarré/);
 });
 
-test('la migration ajoute l’historique et Web Push sans perdre une base existante', (t) => {
+test('la migration ajoute l’historique, Web Push et les tailles de grille sans perdre une base existante', (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-legacy-'));
   const filename = path.join(dataDir, 'bingo.db');
   const legacy = new Database(filename);
@@ -292,8 +377,8 @@ test('la migration ajoute l’historique et Web Push sans perdre une base exista
     );
     CREATE TABLE cells (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      position INTEGER NOT NULL UNIQUE,
-      label TEXT NOT NULL
+      position INTEGER NOT NULL UNIQUE CHECK (position BETWEEN 1 AND 25),
+      label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 120)
     );
     CREATE TABLE participants (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -331,13 +416,22 @@ test('la migration ajoute l’historique et Web Push sans perdre une base exista
   assert.equal(service.getGame().title, 'Partie existante');
   assert.equal(service.getGame().version, 7);
   assert.equal(service.getGame().status, 'active');
+  assert.equal(service.getGame().gridSize, 5);
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'push_subscriptions'").get().name, 'push_subscriptions');
   assert.equal(service.getPublicState().cells.length, 25);
   assert.equal(service.getPublicState().participants.length, 1);
   assert.equal(service.getPublicState().cells[0].marks.length, 1);
 
+  const grown = service.setGridSize(6);
+  assert.equal(grown.gridSize, 6);
+  assert.equal(grown.cells.length, 36);
+  assert.equal(grown.cells[0].marks.length, 1);
+  assert.equal(service.getGame().version, 8);
+
   const snapshot = service.finalizeGame();
-  assert.equal(snapshot.version, 8);
+  assert.equal(snapshot.version, 9);
+  assert.equal(snapshot.gridSize, 6);
+  assert.equal(snapshot.state.cells.length, 36);
   assert.equal(snapshot.state.cells[0].marks.length, 1);
   assert.equal(service.resolveParticipant('legacy-token').readOnly, true);
 
@@ -345,6 +439,7 @@ test('la migration ajoute l’historique et Web Push sans perdre une base exista
   db = openDatabase(dataDir);
   service = new GameService(db);
   assert.equal(service.getGame().status, 'archived');
+  assert.equal(service.getGame().gridSize, 6);
   assert.equal(service.getSnapshot(snapshot.id).title, 'Partie existante');
   assert.equal(service.resolveParticipant('legacy-token').readOnly, true);
 });

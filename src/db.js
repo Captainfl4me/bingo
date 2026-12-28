@@ -3,7 +3,16 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const Database = require('better-sqlite3');
-const { DEFAULT_TITLE, DEFAULT_CELL_LABELS } = require('./defaults');
+const {
+  DEFAULT_TITLE,
+  DEFAULT_CELL_LABELS,
+  DEFAULT_GRID_SIZE,
+  MIN_GRID_SIZE,
+  MAX_GRID_SIZE,
+} = require('./defaults');
+
+const MAX_CELL_POSITION = MAX_GRID_SIZE * MAX_GRID_SIZE;
+const LEGACY_MAX_CELL_POSITION = 25;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS game_state (
@@ -11,6 +20,7 @@ const SCHEMA = `
     title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 80),
     version INTEGER NOT NULL DEFAULT 1,
     next_participant_number INTEGER NOT NULL DEFAULT 1,
+    grid_size INTEGER NOT NULL DEFAULT ${DEFAULT_GRID_SIZE} CHECK (grid_size BETWEEN ${MIN_GRID_SIZE} AND ${MAX_GRID_SIZE}),
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
     current_snapshot_id INTEGER,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -18,7 +28,7 @@ const SCHEMA = `
 
   CREATE TABLE IF NOT EXISTS cells (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    position INTEGER NOT NULL UNIQUE CHECK (position BETWEEN 1 AND 25),
+    position INTEGER NOT NULL UNIQUE CHECK (position BETWEEN 1 AND ${MAX_CELL_POSITION}),
     label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 120)
   );
 
@@ -69,6 +79,13 @@ const SCHEMA = `
 
 function migrateGameState(db) {
   const columns = db.pragma('table_info(game_state)').map((column) => column.name);
+  if (!columns.includes('grid_size')) {
+    db.exec(`
+      ALTER TABLE game_state
+      ADD COLUMN grid_size INTEGER NOT NULL DEFAULT ${DEFAULT_GRID_SIZE}
+      CHECK (grid_size BETWEEN ${MIN_GRID_SIZE} AND ${MAX_GRID_SIZE})
+    `);
+  }
   if (!columns.includes('status')) {
     db.exec(`
       ALTER TABLE game_state
@@ -78,6 +95,32 @@ function migrateGameState(db) {
   }
   if (!columns.includes('current_snapshot_id')) {
     db.exec('ALTER TABLE game_state ADD COLUMN current_snapshot_id INTEGER');
+  }
+}
+
+function migrateCellsPositionCheck(db) {
+  const row = db.prepare(`
+    SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cells'
+  `).get();
+  if (!row || !row.sql.includes(`BETWEEN 1 AND ${LEGACY_MAX_CELL_POSITION}`)) return;
+
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE cells_migrated (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          position INTEGER NOT NULL UNIQUE CHECK (position BETWEEN 1 AND ${MAX_CELL_POSITION}),
+          label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 120)
+        );
+        INSERT INTO cells_migrated (id, position, label)
+        SELECT id, position, label FROM cells;
+        DROP TABLE cells;
+        ALTER TABLE cells_migrated RENAME TO cells;
+      `);
+    })();
+  } finally {
+    db.pragma('foreign_keys = ON');
   }
 }
 
@@ -110,6 +153,7 @@ function openDatabase(dataDir) {
   db.pragma('synchronous = NORMAL');
   db.exec(SCHEMA);
   migrateGameState(db);
+  migrateCellsPositionCheck(db);
   migratePushSubscriptions(db);
 
   db.prepare(`

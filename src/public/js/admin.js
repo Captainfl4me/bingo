@@ -74,3 +74,14 @@ document.querySelectorAll('form[data-confirm]').forEach((form) => {
     }
   });
 });
+
+document.querySelectorAll('form[data-grid-size-form]').forEach((form) => {
+  form.addEventListener('submit', (event) => {
+    const select = form.querySelector('[name="size"]');
+    const nextSize = Number(select?.value);
+    const currentSize = Number(form.dataset.currentSize);
+    if (Number.isInteger(nextSize) && nextSize < currentSize) {
+      if (!window.confirm(form.dataset.confirmShrink)) event.preventDefault();
+    }
+  });
+});

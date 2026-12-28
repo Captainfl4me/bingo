@@ -26,7 +26,7 @@
   </section>
 <% } %>
 
-<section id="game" data-game data-state-url="/p/<%= token %>/state" data-version="<%= state.version %>" data-participant-id="<%= participant.id %>" data-readonly="<%= readOnly ? 'true' : 'false' %>" data-snapshot-id="<%= snapshotId || '' %>" aria-label="<%= readOnly ? 'Archive de la grille de bingo' : 'Grille de bingo interactive' %>">
+<section id="game" data-game data-state-url="/p/<%= token %>/state" data-version="<%= state.version %>" data-grid-size="<%= state.gridSize %>" data-participant-id="<%= participant.id %>" data-readonly="<%= readOnly ? 'true' : 'false' %>" data-snapshot-id="<%= snapshotId || '' %>" aria-label="<%= readOnly ? 'Archive de la grille de bingo' : 'Grille de bingo interactive' %>">
   <div class="game-toolbar">
     <p class="sync-status" id="sync-status" role="status" aria-live="polite"><span class="sync-status__dot" aria-hidden="true"></span><span data-sync-message><%= readOnly ? 'Archive en lecture seule' : 'Synchronisation automatique active' %></span></p>
     <% if (!readOnly) { %><button type="button" id="refresh-game" class="secondary outline js-only">Actualiser</button><% } %>
@@ -44,7 +44,7 @@
 
   <% if (!readOnly) { %><noscript><p class="notice">JavaScript est désactivé : les cochages fonctionnent, mais rechargez la page pour voir les choix des autres.</p></noscript><% } %>
 
-  <ol class="bingo-grid<%= readOnly ? ' bingo-grid--readonly' : '' %>">
+  <ol class="bingo-grid<%= readOnly ? ' bingo-grid--readonly' : '' %>" style="--grid-size: <%= state.gridSize %>">
     <% state.cells.forEach((cell) => { const isOwn = cell.marks.some((mark) => mark.id === participant.id); %>
       <li class="bingo-grid__item">
         <form method="post" action="/p/<%= token %>/cells/<%= cell.id %>/mark" data-cell-form data-cell-id="<%= cell.id %>">

@@ -2,20 +2,20 @@
 
 [![CI](https://github.com/Captainfl4me/bingo/actions/workflows/ci.yml/badge.svg)](https://github.com/Captainfl4me/bingo/actions/workflows/ci.yml)
 
-Application web simple pour compléter une **grille de bingo 5 × 5 commune**. Chaque participant ouvre une URL personnelle, reçoit une couleur et peut cocher/décocher ses cases. Tous voient les couleurs des autres, sans créer de compte.
+Application web simple pour compléter une **grille de bingo carrée commune** (5 × 5 par défaut, de 3 × 3 à 7 × 7). Chaque participant ouvre une URL personnelle, reçoit une couleur et peut cocher/décocher ses cases. Tous voient les couleurs des autres, sans créer de compte.
 
 ## Fonctionnalités
 
-- 25 libellés personnalisables depuis une page organisateur.
+- Grille carrée de 3 × 3 à 7 × 7 et libellés personnalisables depuis une page organisateur, avec confirmation avant toute réduction destructive.
 - Administration par mot de passe d’environnement, sans identifiant ni jeton dans l’URL.
 - Liens personnels longs et aléatoires, sans identifiant ni mot de passe.
 - Couleur automatique et persistante, avec initiale pour rester lisible sans distinguer uniquement les couleurs.
 - Couleur modifiable par chaque participant depuis son lien personnel, sans compte ni intervention de l’organisateur.
 - Cochage et décochage limité au participant connecté par son lien.
-- Synchronisation toutes les 2,5 secondes et après chaque action.
+- Synchronisation toutes les 2,5 secondes et après chaque action, avec rechargement si la structure des cases change.
 - Notifications Web Push optionnelles, avec consentement du participant.
 - Formulaires POST utilisables sans JavaScript.
-- Interface responsive basée sur **Pico CSS**, servi localement.
+- Interface responsive basée sur **Pico CSS**, servi localement, avec des cases d’au moins 44 px de large et un défilement horizontal sur les petits écrans.
 - Persistance SQLite et déploiement Docker non root.
 - Clôture d’une partie avec conservation de l’état final dans un historique admin.
 - Archives en lecture seule pour l’admin et les participants, avec suppression contrôlée.
@@ -42,12 +42,15 @@ npm run dev
 
 En développement sans configuration, ouvrez `http://localhost:3000/admin` et utilisez le mot de passe local `dev-admin-password-change-me`. Le formulaire ne demande aucun identifiant.
 
-Le serveur initialise 25 textes d’exemple. Dans la page organisateur :
+Le serveur initialise une grille 5 × 5 avec 25 textes d’exemple. Dans la page organisateur :
 
-1. modifiez le titre et les libellés, puis enregistrez ;
-2. ajoutez les participants (le nom est facultatif) ;
-3. copiez chaque lien personnel ou tous les liens d’un coup ;
-4. transmettez uniquement le lien correspondant à chaque personne.
+1. choisissez la taille de la grille (3 × 3 à 7 × 7, toujours carrée) ;
+2. modifiez le titre et les libellés, puis enregistrez ;
+3. ajoutez les participants (le nom est facultatif) ;
+4. copiez chaque lien personnel ou tous les liens d’un coup ;
+5. transmettez uniquement le lien correspondant à chaque personne.
+
+Agrandir la grille conserve les cases et les cochages existants ; la réduire supprime définitivement les cases surnuméraires et leurs cochages après confirmation. Choisir la taille déjà active ne change ni la version ni les notifications.
 
 Pour une configuration locale persistante :
 
@@ -207,7 +210,9 @@ Le workflow `.github/workflows/ci.yml` exécute `npm ci` puis `npm test` sur cha
 
 Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 
-- les 25 cases et la validation des libellés ;
+- les tailles de grille carrées (3 × 3 à 7 × 7), la conservation des cochages et la validation des libellés ;
+- les formulaires Unicode maximaux, les limites HTTP de 32/64 Kio, les confirmations et les notifications sans doublon ;
+- l’exécution des JavaScript clients, y compris les rechargements de structure et les erreurs de synchronisation ;
 - la connexion admin, les cookies, l’expiration, la rotation, la déconnexion et la limitation des tentatives ;
 - la conservation des cochages lors d’une modification des textes ;
 - les couleurs, liens et droits de chaque participant ;
@@ -215,7 +220,7 @@ Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 - la persistance après réouverture de la base ;
 - la clôture, l’immuabilité des archives et la lecture seule des anciens liens ;
 - la suppression d’une ancienne archive ou de l’archive courante ;
-- la migration additive d’une base SQLite existante ;
+- la migration additive d’une base SQLite existante, y compris un fixture de `main` avec FK, archive et abonnement push ;
 - la validation cryptographique Web Push, le filtrage SSRF/DNS et les quotas d’envoi ;
 - les courses reset/archive, les renouvellements 404/410 et la révocation liée au jeton ;
 - le drain borné des notifications lors de SIGINT/SIGTERM ;
@@ -253,5 +258,6 @@ AGENTS.md                Conventions du dépôt
 - Les archives ne stockent aucun jeton en clair : seuls des hashes SHA-256 sont utilisés pour retrouver les liens en lecture seule.
 - `Referrer-Policy: same-origin` empêche la fuite des URL secrètes vers les sites tiers tout en permettant les formulaires POST same-origin dans Chrome.
 - Lorsqu’il est présent, `Origin` doit correspondre exactement à `BASE_URL` (schéma, hôte et port). Les clients non navigateur sans `Origin` restent acceptés, mais la session admin ou le jeton participant est toujours vérifié.
+- Les corps JSON sont limités à **32 Kio** sur toutes les routes. Les corps URL-encodés ont la même limite, sauf `POST /admin/grid` qui accepte jusqu’à **64 Kio** pour contenir une grille 7 × 7 avec des libellés Unicode maximaux. Toute requête au-delà de sa limite est refusée avec HTTP 413.
 - Prévoyez une seule instance Node par base SQLite. Pour une installation multi-réplicas, il faudra migrer vers une base client/serveur.
 - Sauvegardez le volume `/data`. Pour une copie fichier cohérente, arrêtez l’application ou utilisez un outil de backup SQLite ; une copie à chaud doit aussi tenir compte des fichiers WAL/SHM.

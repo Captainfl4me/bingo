@@ -36,7 +36,9 @@ test('les pages publiques, les assets et les en-têtes de sécurité répondent 
   assert.deepEqual(health.body, { status: 'ok' });
   await request(context.app).get('/favicon.svg').expect('Content-Type', /image\/svg\+xml/).expect(200);
   await request(context.app).get('/vendor/pico/pico.min.css').expect('Content-Type', /text\/css/).expect(200);
-  await request(context.app).get('/css/app.css').expect('Content-Type', /text\/css/).expect(200);
+  const css = await request(context.app).get('/css/app.css').expect('Content-Type', /text\/css/).expect(200);
+  assert.match(css.text, /grid-template-columns: repeat\(var\(--grid-size, 5\), minmax\(44px, 1fr\)\)/);
+  assert.match(css.text, /@media \(max-width: 640px\)[\s\S]*?\.bingo-grid\s*\{[^}]*overflow-x: auto;/);
   await request(context.app).get('/js/participant.js').expect('Content-Type', /javascript/).expect(200);
 
   const login = await request(context.app).get('/admin/login').expect(200);
@@ -72,6 +74,112 @@ test('le formulaire organisateur met à jour la grille et refuse une grille inco
   await adminSession.post(`${context.adminPath}/grid`).expect(400);
   assert.equal(context.service.getGame().title, 'Soirée jeux');
   assert.equal(context.service.getPublicState().cells[0].label, 'Défi 1');
+  assert.equal(context.errors.length, 0);
+});
+
+test('le formulaire organisateur change la taille de la grille carrée', async (t) => {
+  const context = createTestContext(t);
+  const adminSession = await adminClient(context);
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  const cellId = context.service.getPublicState().cells[0].id;
+  await markRequest(context.app, alice, cellId).expect(200);
+
+  const response = await adminSession
+    .post(`${context.adminPath}/grid-size`)
+    .type('form')
+    .send({ size: '4' })
+    .expect(303);
+  assert.match(response.headers.location, /notice=grid-size-updated/);
+
+  const admin = await adminSession.get(response.headers.location).expect(200);
+  assert.equal((admin.text.match(/name="labels"/g) || []).length, 16);
+  assert.match(admin.text, /4 × 4 · 16 cases/);
+  assert.match(admin.text, /La taille de la grille a été modifiée/);
+  assert.match(admin.text, /data-grid-size-form/);
+  assert.match(admin.text, /data-current-size="4"/);
+  assert.match(admin.text, /data-confirm-shrink="Réduire la grille/);
+
+  const page = await request(context.app).get(`/p/${alice.token}`).expect(200);
+  assert.equal((page.text.match(/data-cell-form/g) || []).length, 16);
+  assert.match(page.text, /--grid-size: 4/);
+  assert.match(page.text, /data-grid-size="4"/);
+
+  const state = await request(context.app)
+    .get(`/p/${alice.token}/state`)
+    .set('Accept', 'application/json')
+    .expect(200);
+  assert.equal(state.body.gridSize, 4);
+  assert.equal(state.body.cells.length, 16);
+  assert.equal(state.body.cells[0].marks.length, 1);
+
+  const unchangedVersion = context.service.getGame().version;
+  const unchanged = await adminSession
+    .post(`${context.adminPath}/grid-size`)
+    .type('form')
+    .send({ size: '4' })
+    .expect(303);
+  assert.match(unchanged.headers.location, /notice=grid-size-unchanged/);
+  const unchangedPage = await adminSession.get(unchanged.headers.location).expect(200);
+  assert.match(unchangedPage.text, /La grille est déjà à cette taille\. Aucun changement effectué\./);
+  assert.equal(context.service.getGame().version, unchangedVersion);
+
+  for (const size of ['2', '8', 'abc', '4.5', '']) {
+    await adminSession
+      .post(`${context.adminPath}/grid-size`)
+      .type('form')
+      .send({ size })
+      .expect(400);
+  }
+  assert.equal(context.service.getGame().gridSize, 4);
+  assert.equal(context.service.getPublicState().cells.length, 16);
+  assert.equal(context.errors.length, 0);
+});
+
+test('le formulaire de grille accepte le maximum Unicode borné sans assouplir les autres limites', async (t) => {
+  const context = createTestContext(t);
+  const adminSession = await adminClient(context);
+  await adminSession
+    .post(`${context.adminPath}/grid-size`)
+    .type('form')
+    .send({ size: '7' })
+    .expect(303);
+
+  const title = '€'.repeat(80);
+  const labels = Array.from({ length: 49 }, () => '€'.repeat(120));
+  await adminSession
+    .post(`${context.adminPath}/grid`)
+    .type('form')
+    .send({ title, labels })
+    .expect(303);
+  assert.equal(context.service.getGame().title, title);
+  assert.equal(context.service.getPublicState().cells.length, 49);
+  assert.equal(context.service.getPublicState().cells.every((cell) => cell.label === labels[0]), true);
+
+  const version = context.service.getGame().version;
+  await adminSession
+    .post(`${context.adminPath}/grid`)
+    .type('form')
+    .send({ title, labels, padding: 'x'.repeat(16 * 1024) })
+    .expect(413);
+  await adminSession
+    .post(`${context.adminPath}/grid`)
+    .set('Content-Type', 'application/json')
+    .send(JSON.stringify({ title, labels, padding: 'x'.repeat(33 * 1024) }))
+    .expect(413);
+  await adminSession
+    .post(`${context.adminPath}/grid-size`)
+    .type('form')
+    .send({ size: '3', padding: 'x'.repeat(33 * 1024) })
+    .expect(413);
+  await adminSession
+    .post(`${context.adminPath}/grid-size`)
+    .set('Content-Type', 'application/json')
+    .send(JSON.stringify({ size: 3, padding: 'x'.repeat(33 * 1024) }))
+    .expect(413);
+
+  assert.equal(context.service.getGame().gridSize, 7);
+  assert.equal(context.service.getGame().version, version);
+  assert.equal(context.service.getGame().title, title);
   assert.equal(context.errors.length, 0);
 });
 

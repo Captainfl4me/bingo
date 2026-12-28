@@ -17,6 +17,7 @@ test('la base initialise une partie et exactement 25 cases', (t) => {
 
   assert.equal(state.title, DEFAULT_TITLE);
   assert.equal(state.version, 1);
+  assert.equal(state.gridSize, 5);
   assert.equal(state.cells.length, 25);
   assert.deepEqual(state.cells.map((cell) => cell.position), Array.from({ length: 25 }, (_, i) => i + 1));
   assert.deepEqual(state.cells.map((cell) => cell.label), [...DEFAULT_CELL_LABELS]);
@@ -56,6 +57,71 @@ test('les validations refusent les grilles et noms invalides sans changer la ver
   assert.throws(() => service.addParticipant('x'.repeat(41)), { status: 400 });
 
   assert.equal(service.getGame().version, version);
+  assert.equal(service.getPublicState().cells.length, 25);
+});
+
+test('la taille de grille carrée se change en conservant les cases et cochages existants', (t) => {
+  const { service, db } = createTestContext(t);
+  const alice = service.addParticipant('Alice');
+  const initial = service.getPublicState();
+  const firstCellId = initial.cells[0].id;
+  const lastCellId = initial.cells[19].id;
+  service.setMark(alice.id, firstCellId, true);
+  service.setMark(alice.id, lastCellId, true);
+  const version = service.getGame().version;
+
+  const grown = service.setGridSize(7);
+  assert.equal(grown.gridSize, 7);
+  assert.equal(grown.cells.length, 49);
+  assert.equal(grown.cells[0].id, firstCellId);
+  assert.equal(grown.cells[0].marks.length, 1);
+  assert.equal(grown.cells[19].marks.length, 1);
+  assert.equal(grown.cells[25].label, 'Case 26');
+  assert.equal(grown.cells[25].marks.length, 0);
+  assert.equal(grown.version, version + 1);
+
+  const shrunk = service.setGridSize(4);
+  assert.equal(shrunk.gridSize, 4);
+  assert.equal(shrunk.cells.length, 16);
+  assert.equal(shrunk.cells[0].id, firstCellId);
+  assert.equal(shrunk.cells[0].marks.length, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM marks').get().count, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM cells').get().count, 16);
+
+  const unchanged = service.setGridSize(4);
+  assert.equal(unchanged.version, shrunk.version);
+
+  const relabeled = service.updateGrid('Grille 4×4', makeLabels('Défi', 16));
+  assert.equal(relabeled.cells.length, 16);
+  assert.equal(relabeled.cells[0].label, 'Défi 1');
+  assert.throws(() => service.updateGrid('Invalide', makeLabels('Défi', 25)), { status: 400 });
+});
+
+test('le changement de taille émet grid-updated seulement si la taille change', (t) => {
+  const { service } = createTestContext(t);
+  const events = [];
+  service.onEvent = (event) => events.push(event);
+
+  service.setGridSize(4);
+  service.setGridSize(4);
+  service.setGridSize(5);
+
+  assert.deepEqual(events, [
+    { type: 'grid-updated' },
+    { type: 'grid-updated' },
+  ]);
+});
+
+test('les tailles de grille invalides sont refusées sans changer la version', (t) => {
+  const { service } = createTestContext(t);
+  const version = service.getGame().version;
+
+  for (const size of [2, 8, 0, -3, 4.5, Number.NaN, '4', null, undefined]) {
+    assert.throws(() => service.setGridSize(size), { status: 400 });
+  }
+
+  assert.equal(service.getGame().version, version);
+  assert.equal(service.getGame().gridSize, 5);
   assert.equal(service.getPublicState().cells.length, 25);
 });
 
@@ -172,11 +238,14 @@ test('les resets et suppressions nettoient les marques sans supprimer les mauvai
 test('la réinitialisation complète restaure les exemples et la numérotation', (t) => {
   const { service } = createTestContext(t);
   service.updateGrid('Personnalisée', makeLabels('Personnalisé'));
+  service.setGridSize(6);
   const participant = service.addParticipant('Alice');
   service.setMark(participant.id, service.getPublicState().cells[0].id, true);
 
   const reset = service.resetGame();
   assert.equal(reset.title, DEFAULT_TITLE);
+  assert.equal(reset.gridSize, 5);
+  assert.equal(reset.cells.length, 25);
   assert.deepEqual(reset.cells.map((cell) => cell.label), [...DEFAULT_CELL_LABELS]);
   assert.equal(reset.participants.length, 0);
   assert.equal(reset.cells.every((cell) => cell.marks.length === 0), true);
