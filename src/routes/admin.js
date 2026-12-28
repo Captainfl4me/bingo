@@ -10,6 +10,7 @@ const BASE_PATH = '/admin';
 const NOTICES = Object.freeze({
   'grid-updated': 'La grille a été mise à jour. Les cochages sont conservés.',
   'grid-size-updated': 'La taille de la grille a été modifiée. Les cases conservées gardent leurs cochages.',
+  'grid-size-unchanged': 'La grille est déjà à cette taille. Aucun changement effectué.',
   'participant-added': 'Le participant et son lien personnel ont été créés.',
   'participant-removed': 'Le participant et ses cochages ont été supprimés.',
   'marks-reset': 'Tous les cochages ont été réinitialisés.',
@@ -113,8 +114,10 @@ function createAdminRouter({ service, config }) {
   });
 
   router.post('/grid-size', (req, res) => {
-    service.setGridSize(Number(req.body?.size));
-    res.redirect(303, `${BASE_PATH}?notice=grid-size-updated`);
+    const previousSize = service.getGame().gridSize;
+    const state = service.setGridSize(Number(req.body?.size));
+    const notice = state.gridSize === previousSize ? 'grid-size-unchanged' : 'grid-size-updated';
+    res.redirect(303, `${BASE_PATH}?notice=${notice}`);
   });
 
   router.post('/participants', (req, res) => {

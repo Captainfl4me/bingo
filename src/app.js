@@ -82,7 +82,12 @@ function createApp({ config, db, logger = console, pushClient, pushLimits }) {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+  const parseForm = express.urlencoded({ extended: false, limit: '32kb' });
+  const parseGridForm = express.urlencoded({ extended: false, limit: '64kb' });
+  app.use((req, res, next) => {
+    const isGridForm = req.method === 'POST' && /^\/admin\/grid\/?$/.test(req.path);
+    return (isGridForm ? parseGridForm : parseForm)(req, res, next);
+  });
   app.use(express.json({ limit: '32kb' }));
   app.use(sameOriginOnly(config.baseUrl));
 

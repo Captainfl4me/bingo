@@ -446,6 +446,36 @@ test('un abonnement devenu interdit reste consultable et révocable', async (t) 
   assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 0);
 });
 
+test('un changement de taille notifie une fois et un no-op ne notifie pas', async (t) => {
+  const context = createPushContext(t);
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  await subscribe(context, alice, 'https://push.test/alice');
+  const admin = await adminClient(context);
+
+  const changed = await admin
+    .post('/admin/grid-size')
+    .type('form')
+    .send({ size: '4' })
+    .expect(303);
+  assert.match(changed.headers.location, /notice=grid-size-updated/);
+  await flushDeliveries(context);
+  assert.equal(context.calls.length, 1);
+  assert.equal(context.calls[0].subscription.endpoint, 'https://push.test/alice');
+  assert.match(context.calls[0].payload.body, /La grille vient d’être mise à jour\./);
+
+  const version = context.service.getGame().version;
+  const unchanged = await admin
+    .post('/admin/grid-size')
+    .type('form')
+    .send({ size: '4' })
+    .expect(303);
+  assert.match(unchanged.headers.location, /notice=grid-size-unchanged/);
+  await flushDeliveries(context);
+  assert.equal(context.calls.length, 1);
+  assert.equal(context.service.getGame().version, version);
+  assert.equal(context.errors.length, 0);
+});
+
 test('les événements notifient les bons destinataires avec leur propre lien d’ouverture', async (t) => {
   const context = createPushContext(t);
   const alice = await addParticipantViaAdmin(context, 'Alice');

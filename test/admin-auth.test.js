@@ -51,6 +51,32 @@ test('les routes admin refusent les accès anonymes sans modifier la partie', as
   assert.equal(crossOrigin.headers['set-cookie'], undefined);
 });
 
+test('le changement de taille exige une session admin et une origine autorisée', async (t) => {
+  const context = createTestContext(t);
+  const version = context.service.getGame().version;
+  const anonymous = await request(context.app)
+    .post('/admin/grid-size')
+    .type('form')
+    .set('Accept', 'application/json')
+    .send({ size: '4' })
+    .expect(401);
+  assert.equal(anonymous.body.error.code, 'admin_auth_required');
+
+  const authenticated = await login(context).expect(303);
+  const crossOrigin = await request(context.app)
+    .post('/admin/grid-size')
+    .set('Cookie', sessionCookie(authenticated))
+    .set('Origin', 'https://evil.test')
+    .set('Accept', 'application/json')
+    .type('form')
+    .send({ size: '4' })
+    .expect(403);
+  assert.equal(crossOrigin.body.error.code, 'cross_origin');
+  assert.equal(context.service.getGame().version, version);
+  assert.equal(context.service.getGame().gridSize, 5);
+  assert.equal(context.errors.length, 0);
+});
+
 test('le formulaire accepte uniquement le bon mot de passe et crée un cookie protégé', async (t) => {
   const context = createTestContext(t);
   const loginPage = await request(context.app).get('/admin/login').expect(200);

@@ -29,7 +29,7 @@
     </div>
     <span class="counter"><%= state.gridSize %> × <%= state.gridSize %> · <%= state.cells.length %> cases</span>
   </div>
-  <form class="inline-form grid-size-form" method="post" action="<%= basePath %>/grid-size">
+  <form class="inline-form grid-size-form" method="post" action="<%= basePath %>/grid-size" data-grid-size-form data-current-size="<%= state.gridSize %>" data-confirm-shrink="Réduire la grille supprime définitivement les cases surnuméraires et leurs cochages. Continuer ?">
     <div>
       <label for="grid-size">Taille de la grille</label>
       <select id="grid-size" name="size" <%= locked ? 'disabled' : '' %>>

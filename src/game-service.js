@@ -47,7 +47,17 @@ function hashToken(token) {
 
 function presentSnapshot(row, { includeState = false } = {}) {
   const state = JSON.parse(row.state_json);
-  const gridSize = state.gridSize ?? Math.sqrt(state.cells.length);
+  const cellCount = Array.isArray(state.cells) ? state.cells.length : 0;
+  const gridSize = state.gridSize ?? Math.sqrt(cellCount);
+  if (
+    !Array.isArray(state.cells)
+    || !Number.isInteger(gridSize)
+    || gridSize < MIN_GRID_SIZE
+    || gridSize > MAX_GRID_SIZE
+    || gridSize * gridSize !== cellCount
+  ) {
+    throw new AppError(500, 'L’archive contient une grille invalide.', 'snapshot_invalid');
+  }
   const participants = state.participants.map((participant) => ({
     ...participant,
     markCount: state.cells.reduce(

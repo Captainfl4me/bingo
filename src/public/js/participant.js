@@ -18,24 +18,37 @@
   let currentVersion = Number(game.dataset.version);
   let refreshPromise = null;
   let stopped = false;
+  let reloadRequested = false;
 
   function setStatus(message, isError = false) {
     statusMessage.textContent = message;
     status.classList.toggle('is-error', isError);
   }
 
-  function stop(message, isError = true) {
-    if (stopped) return;
-    stopped = true;
-    setStatus(message, isError);
+  function disableControls() {
     forms.forEach((form) => { form.querySelector('button').disabled = true; });
     if (refreshButton) refreshButton.disabled = true;
     if (colorForm) {
       colorForm.querySelector('button').disabled = true;
       colorInput.disabled = true;
     }
+  }
+
+  function stop(message, isError = true) {
+    if (stopped || reloadRequested) return;
+    stopped = true;
+    setStatus(message, isError);
+    disableControls();
     lifetimeController.abort();
     document.dispatchEvent(new Event('bingo:stop'));
+  }
+
+  function requestReload() {
+    if (stopped || reloadRequested) return;
+    reloadRequested = true;
+    setStatus('La grille a changé — rechargement…');
+    disableControls();
+    window.location.reload();
   }
 
   async function fetchWithTimeout(url, options = {}) {
@@ -91,9 +104,13 @@
   }
 
   function renderState(state) {
-    if (stopped || !state || state.version < currentVersion) return;
-    if (state.gridSize && state.gridSize !== Number(game.dataset.gridSize)) {
-      window.location.reload();
+    if (stopped || reloadRequested || !state || state.version < currentVersion) return;
+    const cellIds = forms.map((form) => String(form.dataset.cellId));
+    const nextCellIds = state.cells.map((cell) => String(cell.id));
+    const cellsChanged = cellIds.length !== nextCellIds.length
+      || nextCellIds.some((id, index) => id !== cellIds[index]);
+    if ((state.gridSize && state.gridSize !== Number(game.dataset.gridSize)) || cellsChanged) {
+      requestReload();
       return;
     }
 
@@ -151,8 +168,13 @@
       cache: 'no-store',
     });
     if (response.status === 404) {
-      stop('Ce lien participant n’est plus valide.');
-      throw new Error('Lien invalide');
+      const payload = await response.json().catch(() => null);
+      if (payload?.error?.code === 'cell_not_found') {
+        requestReload();
+      } else {
+        stop('Ce lien participant n’est plus valide.');
+      }
+      throw new Error('Lien ou grille invalide');
     }
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
@@ -161,18 +183,18 @@
   }
 
   async function refresh() {
-    if (refreshPromise || stopped) return refreshPromise;
+    if (refreshPromise || stopped || reloadRequested) return refreshPromise;
     refreshPromise = (async () => {
       try {
         const state = await fetchState();
-        if (stopped) return;
+        if (stopped || reloadRequested) return;
         if (state.version > currentVersion || state.status === 'archived') {
           renderState(state);
         } else {
           setStatus('Grille à jour');
         }
       } catch (error) {
-        if (!stopped) {
+        if (!stopped && !reloadRequested) {
           setStatus('Connexion interrompue — nouvelle tentative…', true);
         }
       } finally {
@@ -183,7 +205,7 @@
   }
 
   async function saveMark(form) {
-    if (stopped) return;
+    if (stopped || reloadRequested) return;
     const button = form.querySelector('[data-cell-button]');
     const marked = form.querySelector('input[name="marked"]').value === 'true';
     button.disabled = true;
@@ -199,9 +221,13 @@
         cache: 'no-store',
       });
       const payload = await response.json().catch(() => null);
-      if (stopped) return;
+      if (stopped || reloadRequested) return;
       if (response.status === 404) {
-        stop('Ce lien ou cette grille n’est plus valide.');
+        if (payload?.error?.code === 'cell_not_found') {
+          requestReload();
+        } else {
+          stop('Ce lien ou cette grille n’est plus valide.');
+        }
         return;
       }
       if (payload?.error?.code === 'game_archived') {
@@ -213,19 +239,19 @@
       }
       renderState(payload.state);
     } catch (error) {
-      if (!stopped) {
+      if (!stopped && !reloadRequested) {
         const message = error.name === 'AbortError'
           ? 'Délai dépassé — réessayez.'
           : error.message || 'Le cochage n’a pas pu être enregistré.';
         setStatus(message, true);
       }
     } finally {
-      button.disabled = stopped;
+      button.disabled = stopped || reloadRequested;
     }
   }
 
   async function saveColor() {
-    if (stopped || !colorForm) return;
+    if (stopped || reloadRequested || !colorForm) return;
     const button = colorForm.querySelector('button');
     button.disabled = true;
     try {
@@ -240,9 +266,13 @@
         cache: 'no-store',
       });
       const payload = await response.json().catch(() => null);
-      if (stopped) return;
+      if (stopped || reloadRequested) return;
       if (response.status === 404) {
-        stop('Ce lien participant n’est plus valide.');
+        if (payload?.error?.code === 'cell_not_found') {
+          requestReload();
+        } else {
+          stop('Ce lien participant n’est plus valide.');
+        }
         return;
       }
       if (payload?.error?.code === 'game_archived') {
@@ -253,16 +283,16 @@
         throw new Error(payload?.error?.message || 'La couleur n’a pas pu être enregistrée.');
       }
       renderState(payload.state);
-      setStatus('Couleur mise à jour');
+      if (!stopped && !reloadRequested) setStatus('Couleur mise à jour');
     } catch (error) {
-      if (!stopped) {
+      if (!stopped && !reloadRequested) {
         const message = error.name === 'AbortError'
           ? 'Délai dépassé — réessayez.'
           : error.message || 'La couleur n’a pas pu être enregistrée.';
         setStatus(message, true);
       }
     } finally {
-      button.disabled = stopped;
+      button.disabled = stopped || reloadRequested;
     }
   }
 
@@ -292,6 +322,6 @@
     if (!document.hidden) refresh();
   });
   window.setInterval(() => {
-    if (!document.hidden && !stopped) refresh();
+    if (!document.hidden && !stopped && !reloadRequested) refresh();
   }, 2500);
 })();

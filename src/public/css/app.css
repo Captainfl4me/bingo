@@ -805,7 +805,7 @@ button.secondary.danger-button:hover {
 
 .bingo-grid {
   display: grid;
-  grid-template-columns: repeat(var(--grid-size, 5), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--grid-size, 5), minmax(44px, 1fr));
   gap: 0.75rem;
   margin: 0 0 1.25rem;
   padding: 0;
@@ -1136,6 +1136,8 @@ button.secondary.danger-button:hover {
 
   .bingo-grid {
     gap: 0.35rem;
+    overflow-x: auto;
+    padding-bottom: 0.35rem;
   }
 
   .bingo-cell {

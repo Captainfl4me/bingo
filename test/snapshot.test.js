@@ -116,6 +116,57 @@ test('une archive conserve la taille de grille et la restitution sans grid_size 
   assert.equal(service.resolveParticipant(alice.token).state.gridSize, 4);
 });
 
+test('une archive avec une grille incohérente, non carrée ou hors limites est refusée explicitement', (t) => {
+  const context = createTestContext(t);
+  const { service, db } = context;
+  service.setGridSize(4);
+  const snapshot = service.finalizeGame();
+  const valid = JSON.parse(db.prepare('SELECT state_json FROM snapshots WHERE id = ?').get(snapshot.id).state_json);
+  const cells = (count) => Array.from({ length: count }, (_, index) => ({
+    ...valid.cells[index % valid.cells.length],
+    position: index + 1,
+  }));
+  const invalidStates = [
+    ['taille stockée non entière', { ...valid, gridSize: 4.5 }],
+    ['taille stockée trop petite', { ...valid, gridSize: 2, cells: cells(4) }],
+    ['taille stockée trop grande', { ...valid, gridSize: 8, cells: cells(64) }],
+    ['taille stockée différente du nombre de cases', { ...valid, gridSize: 5 }],
+    ['racine carrée non entière', { ...valid, gridSize: undefined, cells: cells(15) }],
+    ['racine carrée hors limites', { ...valid, gridSize: undefined, cells: cells(4) }],
+    ['cases absentes', { ...valid, cells: null }],
+  ];
+
+  for (const [name, state] of invalidStates) {
+    const stored = { ...state };
+    if (stored.gridSize === undefined) delete stored.gridSize;
+    db.prepare('UPDATE snapshots SET state_json = ? WHERE id = ?')
+      .run(JSON.stringify(stored), snapshot.id);
+    assert.throws(
+      () => service.getSnapshot(snapshot.id),
+      { status: 500, code: 'snapshot_invalid' },
+      name,
+    );
+  }
+});
+
+test('le HTTP refuse un changement de taille sur une partie archivée', async (t) => {
+  const context = createTestContext(t);
+  const adminSession = await adminClient(context);
+  await adminSession.post(`${context.adminPath}/finalize`).expect(303);
+  const version = context.service.getGame().version;
+
+  const response = await adminSession
+    .post(`${context.adminPath}/grid-size`)
+    .type('form')
+    .set('Accept', 'application/json')
+    .send({ size: '4' })
+    .expect(409);
+  assert.equal(response.body.error.code, 'game_archived');
+  assert.equal(context.service.getGame().version, version);
+  assert.equal(context.service.getGame().gridSize, 5);
+  assert.equal(context.errors.length, 0);
+});
+
 test('un nouveau bingo préserve les archives et les anciens liens en lecture seule', (t) => {
   const { service } = createTestContext(t);
   service.updateGrid('Ancienne partie', makeLabels('Ancien'));
