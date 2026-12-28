@@ -28,9 +28,16 @@ function createBrowser({
   failUnsubscribeTimes = 0,
   falseUnsubscribeTimes = 0,
   putConflict = false,
+  ios = false,
+  desktopIPad = false,
+  standalone = false,
+  secureContext = true,
+  pushAPIs = true,
+  configEnabled = true,
 } = {}) {
   const requests = [];
   const subscriptions = [];
+  let registerCalls = 0;
   let clickHandler;
   let current = null;
   let remainingPutFailures = failPutTimes;
@@ -70,6 +77,7 @@ function createBrowser({
   const button = {
     textContent: '',
     disabled: false,
+    hidden: false,
     addEventListener: (type, handler) => {
       if (type === 'click') clickHandler = handler;
     },
@@ -98,8 +106,15 @@ function createBrowser({
   };
   const registration = { pushManager };
   const navigator = {
+    userAgent: desktopIPad ? 'Macintosh' : ios ? 'iPhone' : 'Test Browser',
+    platform: desktopIPad ? 'MacIntel' : ios ? 'iPhone' : 'Test',
+    maxTouchPoints: (ios || desktopIPad) ? 5 : 0,
+    standalone,
     serviceWorker: {
-      register: async () => registration,
+      register: async () => {
+        registerCalls += 1;
+        return registration;
+      },
       ready: Promise.resolve(registration),
     },
   };
@@ -111,11 +126,16 @@ function createBrowser({
     },
   };
   const window = {
-    isSecureContext: true,
+    isSecureContext: secureContext,
     PushManager: function PushManager() {},
     Notification,
     atob: (value) => Buffer.from(value, 'base64').toString('binary'),
   };
+  if (!pushAPIs) {
+    delete window.PushManager;
+    delete window.Notification;
+    delete navigator.serviceWorker;
+  }
 
   async function fetch(url, options = {}) {
     const method = options.method || 'GET';
@@ -125,7 +145,12 @@ function createBrowser({
       body: options.body ? JSON.parse(options.body) : null,
     });
     if (url === '/config') {
-      return jsonResponse({ ok: true, enabled: true, publicKey: PUBLIC_KEY, readOnly });
+      return jsonResponse({
+        ok: true,
+        enabled: configEnabled,
+        publicKey: configEnabled ? PUBLIC_KEY : null,
+        readOnly,
+      });
     }
     if (url === '/status' && method === 'POST') {
       if (remainingStatusFailures > 0) {
@@ -189,6 +214,7 @@ function createBrowser({
     subscriptions,
     click: () => clickHandler(),
     getCurrent: () => current,
+    getRegisterCalls: () => registerCalls,
     setServerStatus: (status) => { serverStatus = status; },
     emitStop: () => documentListeners['bingo:stop'](),
   };
@@ -511,4 +537,88 @@ test('un conflit au PUT conserve l’abonnement local sans unsubscribe', async (
   assert.equal(browser.getCurrent().unsubscribed, false);
   assert.equal(browser.button.disabled, true);
   assert.equal(browser.message.textContent, 'Conflit propriétaire');
+});
+
+test('Safari iPhone hors écran d’accueil affiche les instructions sans initialiser push', async () => {
+  const browser = createBrowser({ ios: true, pushAPIs: false });
+  await settle();
+
+  assert.equal(browser.panel.hidden, false);
+  assert.equal(browser.button.hidden, true);
+  assert.equal(browser.button.disabled, true);
+  assert.match(browser.message.textContent, /iOS\/iPadOS 16\.4/);
+  assert.match(browser.message.textContent, /Partager/);
+  assert.match(browser.message.textContent, /Sur l’écran d’accueil/);
+  assert.match(browser.message.textContent, /Ajouter/);
+  assert.deepEqual(methods(browser), ['GET']);
+  assert.equal(browser.getRegisterCalls(), 0);
+
+  await browser.click();
+  assert.deepEqual(methods(browser), ['GET']);
+});
+
+test('un iPad qui se présente comme un Mac reçoit aussi les instructions', async () => {
+  const browser = createBrowser({ desktopIPad: true, pushAPIs: false });
+  await settle();
+
+  assert.equal(browser.panel.hidden, false);
+  assert.equal(browser.button.hidden, true);
+  assert.match(browser.message.textContent, /Sur l’écran d’accueil/);
+  assert.equal(browser.getRegisterCalls(), 0);
+});
+
+for (const [name, options] of [
+  ['notifications désactivées', { configEnabled: false }],
+  ['archive en lecture seule', { readOnly: true }],
+]) {
+  test(`le fallback iOS reste masqué si ${name} côté serveur`, async () => {
+    const browser = createBrowser({ ios: true, pushAPIs: false, ...options });
+    await settle();
+
+    assert.equal(browser.panel.hidden, true);
+    assert.deepEqual(methods(browser), ['GET']);
+    assert.equal(browser.getRegisterCalls(), 0);
+  });
+}
+
+test('une web app iOS déjà ouverte depuis l’écran d’accueil garde le bouton push', async () => {
+  const browser = createBrowser({ ios: true, standalone: true });
+  await settle();
+
+  assert.equal(browser.panel.hidden, false);
+  assert.equal(browser.button.hidden, false);
+  assert.equal(browser.button.textContent, 'Activer les notifications');
+  assert.equal(browser.getRegisterCalls(), 1);
+  assert.deepEqual(methods(browser), ['GET']);
+});
+
+test('le fallback iOS ne propose pas l’installation hors contexte sécurisé', async () => {
+  const browser = createBrowser({ ios: true, pushAPIs: false, secureContext: false });
+  await settle();
+
+  assert.equal(browser.panel.hidden, true);
+  assert.deepEqual(methods(browser), []);
+  assert.equal(browser.getRegisterCalls(), 0);
+});
+
+test('un navigateur non iOS sans API push reste masqué sans erreur', async () => {
+  const browser = createBrowser({ pushAPIs: false });
+  await settle();
+
+  assert.equal(browser.panel.hidden, true);
+  assert.deepEqual(methods(browser), []);
+  browser.emitStop();
+  await browser.click();
+  assert.deepEqual(methods(browser), []);
+});
+
+test('l’archivage masque les instructions iOS déjà affichées', async () => {
+  const browser = createBrowser({ ios: true, pushAPIs: false });
+  await settle();
+  assert.equal(browser.panel.hidden, false);
+
+  browser.emitStop();
+  assert.equal(browser.panel.hidden, true);
+  await browser.click();
+  assert.deepEqual(methods(browser), ['GET']);
 });

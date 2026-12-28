@@ -3,12 +3,12 @@
 (() => {
   const panel = document.querySelector('[data-push-notifications]');
   if (!panel) return;
-  if (
-    !window.isSecureContext
-    || !('serviceWorker' in navigator)
-    || !('PushManager' in window)
-    || !('Notification' in window)
-  ) return;
+  const pushCapabilities = Boolean(
+    window.isSecureContext
+    && ('serviceWorker' in navigator)
+    && ('PushManager' in window)
+    && ('Notification' in window)
+  );
 
   const button = panel.querySelector('[data-push-toggle]');
   const message = panel.querySelector('[data-push-message]');
@@ -20,6 +20,18 @@
   let owned = false;
   let ownerConflict = false;
   let readOnly = false;
+  let iosInstructions = false;
+
+  function isIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent || '')
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function isStandalone() {
+    return navigator.standalone === true
+      || (typeof window.matchMedia === 'function'
+        && window.matchMedia('(display-mode: standalone)').matches);
+  }
 
   async function api(url, options = {}) {
     const response = await fetch(url, {
@@ -73,6 +85,7 @@
   }
 
   function render() {
+    if (!pushCapabilities || iosInstructions) return;
     const denied = Notification.permission === 'denied';
     button.textContent = owned
       ? 'Désactiver les notifications'
@@ -156,7 +169,27 @@
     owned = false;
   }
 
+  async function initializeIOSHelp() {
+    try {
+      const config = await api(panel.dataset.configUrl);
+      if (!config.enabled || config.readOnly || readOnly) {
+        panel.hidden = true;
+        return;
+      }
+      readOnly = false;
+      iosInstructions = true;
+      panel.hidden = false;
+      button.hidden = true;
+      button.disabled = true;
+      message.textContent = 'Sur iPhone ou iPad (iOS/iPadOS 16.4 ou plus récent), ajoute d’abord ce site à l’écran d’accueil : dans Safari, touche « Partager » (le carré avec une flèche), choisis « Sur l’écran d’accueil », puis « Ajouter ». Ouvre ensuite le site depuis son icône sur l’écran d’accueil pour activer les notifications.';
+    } catch {
+      panel.hidden = true;
+    }
+  }
+
   async function initialize() {
+    iosInstructions = false;
+    button.hidden = false;
     initialized = false;
     owned = false;
     ownerConflict = false;
@@ -214,11 +247,16 @@
 
   document.addEventListener('bingo:stop', () => {
     readOnly = true;
+    if (iosInstructions) {
+      panel.hidden = true;
+      return;
+    }
+    if (!pushCapabilities) return;
     render();
   });
 
   button.addEventListener('click', async () => {
-    if (busy || ownerConflict) return;
+    if (!pushCapabilities || iosInstructions || busy || ownerConflict) return;
     if (!initialized) {
       await initialize();
       return;
@@ -249,5 +287,11 @@
     }
   });
 
-  initialize();
+  if (window.isSecureContext && isIOS() && !isStandalone()) {
+    initializeIOSHelp();
+  } else if (pushCapabilities) {
+    initialize();
+  } else {
+    panel.hidden = true;
+  }
 })();
