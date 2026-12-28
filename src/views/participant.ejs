@@ -32,6 +32,16 @@
     <% if (!readOnly) { %><button type="button" id="refresh-game" class="secondary outline js-only">Actualiser</button><% } %>
   </div>
 
+  <% if (!readOnly) { %>
+    <section class="push-panel" data-push-notifications data-config-url="/p/<%= token %>/push-config" data-subscription-url="/p/<%= token %>/push-subscription" data-status-url="/p/<%= token %>/push-subscription/status" hidden>
+      <div>
+        <h2>Notifications push</h2>
+        <p data-push-message role="status" aria-live="polite">Recevez les nouveautés même lorsque cette page est fermée.</p>
+      </div>
+      <button type="button" class="secondary outline" data-push-toggle>Activer les notifications</button>
+    </section>
+  <% } %>
+
   <% if (!readOnly) { %><noscript><p class="notice">JavaScript est désactivé : les cochages fonctionnent, mais rechargez la page pour voir les choix des autres.</p></noscript><% } %>
 
   <ol class="bingo-grid<%= readOnly ? ' bingo-grid--readonly' : '' %>">

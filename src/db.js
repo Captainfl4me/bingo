@@ -53,6 +53,15 @@ const SCHEMA = `
     PRIMARY KEY (snapshot_id, participant_id)
   );
 
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+
   CREATE INDEX IF NOT EXISTS idx_marks_cell_id ON marks(cell_id);
   CREATE INDEX IF NOT EXISTS idx_participants_token ON participants(token);
   CREATE INDEX IF NOT EXISTS idx_snapshots_created_at ON snapshots(created_at);
@@ -72,6 +81,26 @@ function migrateGameState(db) {
   }
 }
 
+function migratePushSubscriptions(db) {
+  const migrate = db.transaction(() => {
+    // Un endpoint partagé par plusieurs identités a une propriété ambiguë :
+    // on le révoque plutôt que de conserver un lien bearer sans consentement fiable.
+    db.exec(`
+      DELETE FROM push_subscriptions
+      WHERE endpoint IN (
+        SELECT endpoint
+        FROM push_subscriptions
+        GROUP BY endpoint
+        HAVING COUNT(*) > 1
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_push_subscriptions_endpoint_unique
+      ON push_subscriptions(endpoint);
+    `);
+  });
+  migrate.immediate();
+}
+
 function openDatabase(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
   const db = new Database(path.join(dataDir, 'bingo.db'));
@@ -81,6 +110,7 @@ function openDatabase(dataDir) {
   db.pragma('synchronous = NORMAL');
   db.exec(SCHEMA);
   migrateGameState(db);
+  migratePushSubscriptions(db);
 
   db.prepare(`
     INSERT OR IGNORE INTO game_state (id, title)

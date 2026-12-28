@@ -14,6 +14,12 @@ services:
       BASE_URL: ${BASE_URL:?Renseignez BASE_URL dans le fichier .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Renseignez ADMIN_PASSWORD dans le fichier .env}
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      # URL HTTPS ou mailto valide, explicite si BASE_URL utilise HTTP.
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Origines HTTPS exactes ou motifs https://*.domaine.tld, séparés par des virgules.
+      PUSH_ALLOWED_ORIGINS: ${PUSH_ALLOWED_ORIGINS:-}
     ports:
       # Le reverse proxy de l’hôte joint 127.0.0.1:3000.
       # Si votre proxy est lui-même un container, utilisez plutôt un réseau Docker commun.

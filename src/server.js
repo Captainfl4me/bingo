@@ -3,36 +3,35 @@
 const { loadConfig } = require('./config');
 const { openDatabase } = require('./db');
 const { createApp } = require('./app');
+const { createShutdown } = require('./lifecycle');
 
-let db;
-let server;
+function startServer() {
+  let db;
 
-try {
-  const config = loadConfig();
-  db = openDatabase(config.dataDir);
-  const app = createApp({ config, db });
-  server = app.listen(config.port, () => {
-    console.log(`Bingo prêt sur le port ${config.port} (${config.nodeEnv}).`);
-    if (!config.isProduction) {
-      console.log(`Administration locale : ${config.baseUrl}/admin`);
-    }
-  });
-} catch (error) {
-  console.error(error);
-  if (db) db.close();
-  process.exit(1);
+  try {
+    const config = loadConfig();
+    db = openDatabase(config.dataDir);
+    const app = createApp({ config, db });
+    const server = app.listen(config.port, () => {
+      console.log(`Bingo prêt sur le port ${config.port} (${config.nodeEnv}).`);
+      if (!config.isProduction) {
+        console.log(`Administration locale : ${config.baseUrl}/admin`);
+      }
+    });
+    const shutdown = createShutdown({
+      server,
+      db,
+      pushService: app.locals.pushService,
+    });
+    process.on('SIGINT', () => shutdown('SIGINT'));
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+  } catch (error) {
+    console.error(error);
+    if (db) db.close();
+    process.exit(1);
+  }
 }
 
-function shutdown(signal) {
-  console.log(`${signal} reçu, arrêt du serveur…`);
-  const forceExit = setTimeout(() => process.exit(1), 10000);
-  forceExit.unref();
-  server.close(() => {
-    clearTimeout(forceExit);
-    db.close();
-    process.exit(0);
-  });
-}
+if (require.main === module) startServer();
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+module.exports = { startServer };

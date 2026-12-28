@@ -12,11 +12,12 @@ function parseMarked(value) {
   throw new AppError(400, 'L’état du cochage est invalide.', 'validation_error');
 }
 
-function createParticipantRouter({ service }) {
+function createParticipantRouter({ service, pushService }) {
   const router = express.Router();
   const stateLimiter = tokenRateLimit({ windowMs: 60 * 1000, limit: 120 });
   const markLimiter = tokenRateLimit({ windowMs: 60 * 1000, limit: 120 });
   const colorLimiter = tokenRateLimit({ windowMs: 60 * 1000, limit: 30 });
+  const pushLimiter = tokenRateLimit({ windowMs: 60 * 1000, limit: 60 });
 
   router.use('/:token', (req, res, next) => {
     const context = service.resolveParticipant(req.params.token);
@@ -33,7 +34,7 @@ function createParticipantRouter({ service }) {
     const context = req.participantContext;
     res.render('participant', {
       title: context.state.title,
-      script: '/js/participant.js',
+      script: ['/js/participant.js', '/js/push-notifications.js'],
       state: context.state,
       participant: req.participant,
       token: req.params.token,
@@ -45,6 +46,35 @@ function createParticipantRouter({ service }) {
 
   router.get('/:token/state', stateLimiter, (req, res) => {
     res.json(req.participantContext.state);
+  });
+
+  router.get('/:token/push-config', pushLimiter, (req, res) => {
+    return res.json({
+      ok: true,
+      ...pushService.getConfig(),
+      readOnly: req.participantContext.readOnly,
+    });
+  });
+
+  router.post('/:token/push-subscription/status', pushLimiter, (req, res) => {
+    const status = pushService.getSubscriptionStatus(req.params.token, req.body);
+    return res.json({ ok: true, status });
+  });
+
+  router.put('/:token/push-subscription', pushLimiter, (req, res, next) => {
+    if (req.participantContext.readOnly) {
+      return next(new AppError(403, 'Cette archive est en lecture seule.', 'game_archived'));
+    }
+    if (!pushService.enabled) {
+      return next(new AppError(409, 'Les notifications push ne sont pas configurées.', 'push_disabled'));
+    }
+    pushService.saveSubscription(req.params.token, req.body);
+    return res.json({ ok: true });
+  });
+
+  router.delete('/:token/push-subscription', pushLimiter, (req, res) => {
+    pushService.removeSubscription(req.params.token, req.body);
+    return res.json({ ok: true });
   });
 
   router.post('/:token/cells/:cellId/mark', markLimiter, (req, res, next) => {

@@ -13,6 +13,7 @@ Application web simple pour compléter une **grille de bingo 5 × 5 commune**. C
 - Couleur modifiable par chaque participant depuis son lien personnel, sans compte ni intervention de l’organisateur.
 - Cochage et décochage limité au participant connecté par son lien.
 - Synchronisation toutes les 2,5 secondes et après chaque action.
+- Notifications Web Push optionnelles, avec consentement du participant.
 - Formulaires POST utilisables sans JavaScript.
 - Interface responsive basée sur **Pico CSS**, servi localement.
 - Persistance SQLite et déploiement Docker non root.
@@ -26,6 +27,7 @@ La détection automatique d’une ligne gagnante n’est pas incluse.
 - Node.js 22, Express 5, EJS
 - SQLite / `better-sqlite3`
 - Pico CSS 2 et JavaScript vanilla
+- Web Push avec `web-push` et service worker
 - Helmet, sessions administrateur et limitation de débit des connexions
 - Tests `node:test` et Supertest
 
@@ -83,6 +85,32 @@ La page **Historique des bingos** liste toutes les archives. Chaque archive peut
 - supprimer **l’archive courante** démarre aussi un nouveau bingo et révoque les liens de l’archive supprimée.
 
 Les instantanés ne contiennent aucun jeton en clair. Seuls des hashes SHA-256 sont conservés pour retrouver les archives associées aux anciens liens.
+
+## Notifications push
+
+Les notifications sont désactivées tant que les clés VAPID ne sont pas configurées. Pour les activer, générez une paire de clés depuis le dépôt :
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+Renseignez ensuite `VAPID_PUBLIC_KEY` et `VAPID_PRIVATE_KEY` dans l’environnement. `VAPID_SUBJECT` doit être une URL `https:` ou une adresse `mailto:` valide. Par défaut, `BASE_URL` est utilisée lorsqu’elle est en HTTPS ; avec une `BASE_URL` HTTP sur le loopback, il faut définir explicitement `VAPID_SUBJECT`, par exemple `VAPID_SUBJECT=mailto:admin@example.fr`, sinon le démarrage est refusé. Redémarrez l’application après toute modification. La clé privée doit rester secrète et ne doit jamais être commitée.
+
+Pour limiter les fournisseurs utilisables, définissez `PUSH_ALLOWED_ORIGINS` avec des origines HTTPS exactes ou des motifs de sous-domaines `https://*.domaine.tld`, séparés par des virgules. Par exemple, pour les fournisseurs courants :
+
+```dotenv
+PUSH_ALLOWED_ORIGINS=https://fcm.googleapis.com,https://updates.push.services.mozilla.com,https://*.push.apple.com,https://*.notify.windows.com
+```
+
+Ne conservez que les fournisseurs utilisés par vos participants. Un motif `*.domaine.tld` autorise ses sous-domaines, mais pas le domaine racine, et ne change pas le port autorisé. Il est utile notamment pour les instances Apple et les endpoints régionaux WNS d’Edge sous Windows. Les motifs ne désactivent jamais les contrôles anti-SSRF : `localhost`, les IP locales/privées et les adresses non publiques restent refusés, et chaque envoi utilise une nouvelle connexion dont la résolution DNS est filtrée contre les rebonds DNS. Cette allowlist est vérifiée à l’enregistrement et à chaque envoi. Sans allowlist, les destinations publiques restent possibles. En complément, il est recommandé de restreindre les connexions sortantes du conteneur par pare-feu ou proxy vers les fournisseurs nécessaires.
+
+Sur la page d’une partie active, le bouton **« Activer les notifications »** apparaît si le navigateur et la configuration le permettent. Le participant doit accepter la demande de permission du navigateur et confirmer explicitement l’association de l’appareil à son lien. Un endpoint n’appartient qu’à une seule identité : s’il est déjà associé à un autre lien, un autre profil de navigateur est nécessaire. La désactivation n’est proposée qu’après confirmation de cette propriété. HTTPS est obligatoire hors loopback local ; sur iPhone et iPad, le site doit être ajouté à l’écran d’accueil.
+
+Les participants sont notifiés lorsqu’un autre participant coche ou décoche une case, lorsque l’organisateur modifie la grille ou réinitialise les cochages, et lorsque la partie se termine. L’auteur d’un cochage ne reçoit pas sa propre notification. Les envois sont effectués en arrière-plan dans une file bornée à 100 événements, avec 5 envois simultanés maximum et une **échéance absolue de 10 secondes** : la requête est détruite à cette limite même si le service push continue à envoyer sa réponse progressivement. Les réponses sont également limitées à **64 Kio** et toute réponse plus volumineuse est interrompue. Une indisponibilité du service push ne bloque pas les actions sur la grille. Les événements devenus obsolètes après une nouvelle mutation sont ignorés. Chaque participant peut enregistrer jusqu’à 5 appareils, dans une limite globale de 1000 abonnements.
+
+La charge Web Push est chiffrée entre le serveur et le navigateur. Le lien personnel figure uniquement dans les données utilisées pour ouvrir la grille au clic, jamais dans le texte visible de la notification. Le service worker refuse toute URL externe. Les clés sont validées avant enregistrement : `p256dh` doit contenir un point P-256 non compressé valide de 65 octets et `auth` un secret de 16 octets. Les abonnements sont liés au jeton du participant actif, avec une contrainte d’unicité globale sur l’endpoint ; les anciens doublons à la propriété ambiguë sont révoqués lors de la migration. Cette liaison par jeton empêche aussi qu’un contexte ouvert avant un reset associé un appareil au nouveau participant qui réutilise le même identifiant SQLite.
+
+Les abonnements sont supprimés avec le participant ou lors d’un nouveau bingo, retirés lorsque le service push les signale comme expirés, et purgés après la livraison de l’événement final. Ils sont aussi purgés au démarrage d’une partie archivée et si cet événement final ne peut pas être admis dans la file. Une page déjà ouverte conserve la possibilité de vérifier et révoquer son propre abonnement sur une archive, mais pas d’en créer un nouveau ; l’activation est bloquée dans l’interface. Les suppressions tardives 404/410 ne retirent que l’ancienne génération de clés, sans effacer un renouvellement effectué pendant l’envoi. Lors de SIGINT/SIGTERM, les nouveaux événements push sont refusés, les envois déjà acceptés sont drainés puis SQLite est fermé, avec une sortie forcée après 10 secondes si l’arrêt reste bloqué.
 
 ## Docker
 
@@ -162,6 +190,10 @@ Les liens participants sont limités par jeton, mais les échecs de connexion ad
 | `ADMIN_PASSWORD` | `dev-admin-password-change-me` hors production | Mot de passe du formulaire `/admin/login` ; obligatoire et 12 caractères minimum en production |
 | `DATA_DIR` | `./data`, ou `/data` dans Docker | Dossier du fichier `bingo.db` |
 | `TRUST_PROXY` | `false` | Proxy de confiance Express (`true`, IP, réseau ou `false`) |
+| `VAPID_PUBLIC_KEY` | vide | Clé publique Web Push ; à définir avec la clé privée |
+| `VAPID_PRIVATE_KEY` | vide | Clé privée Web Push secrète ; à définir avec la clé publique |
+| `VAPID_SUBJECT` | `BASE_URL` si HTTPS, sinon obligatoire | Contact `mailto:` ou URL `https:` valide ; explicite obligatoire avec une `BASE_URL` HTTP |
+| `PUSH_ALLOWED_ORIGINS` | vide | Origines HTTPS exactes ou motifs `https://*.domaine.tld` autorisés pour les endpoints push, séparés par des virgules |
 | `NODE_ENV` | `development` | Active les réglages de production avec `production` |
 
 ## Tests
@@ -184,6 +216,9 @@ Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 - la clôture, l’immuabilité des archives et la lecture seule des anciens liens ;
 - la suppression d’une ancienne archive ou de l’archive courante ;
 - la migration additive d’une base SQLite existante ;
+- la validation cryptographique Web Push, le filtrage SSRF/DNS et les quotas d’envoi ;
+- les courses reset/archive, les renouvellements 404/410 et la révocation liée au jeton ;
+- le drain borné des notifications lors de SIGINT/SIGTERM ;
 - les réponses HTML/JSON, l’absence de fuite de jetons et des codes internes ;
 - les origines HTTP/HTTPS, les requêtes intersite et les en-têtes de sécurité.
 
@@ -192,14 +227,18 @@ Les tests utilisent des bases SQLite temporaires et couvrent notamment :
 ```text
 src/
   app.js                 Configuration Express et middlewares
-  server.js              Démarrage et arrêt propre
+  server.js              Démarrage et handlers de signaux
+  lifecycle.js           Arrêt HTTP, drain push et fermeture SQLite
   config.js              Validation de l’environnement
   admin-auth.js          Mot de passe admin et sessions en mémoire
   db.js                  Schéma et initialisation SQLite
   game-service.js        Règles métier et transactions
+  push-service.js        Abonnements, file et échéance des envois Web Push
+  push-transport.js      Requêtes HTTPS, plafond des réponses et annulation
+  push-security.js       Validation des IP et résolution DNS publique
   routes/                Administration et participants
   views/                 Pages et partiels EJS
-  public/                Thème et JavaScript client
+  public/                Thème, JavaScript client et service worker
 test/                    Tests métier et HTTP
 Dockerfile               Image de production non root
 compose.yaml             Exemple de déploiement
