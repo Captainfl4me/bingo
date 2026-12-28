@@ -299,3 +299,70 @@ test('la migration ajoute l’historique et Web Push sans perdre une base exista
   assert.equal(service.getSnapshot(snapshot.id).title, 'Partie existante');
   assert.equal(service.resolveParticipant('legacy-token').readOnly, true);
 });
+
+test('la migration révoque les endpoints partagés et impose leur unicité globale', (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-push-owner-legacy-'));
+  const filename = path.join(dataDir, 'bingo.db');
+  const legacy = new Database(filename);
+  legacy.exec(`
+    CREATE TABLE game_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      title TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      next_participant_number INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE participants (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      participant_number INTEGER NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL,
+      token TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+      endpoint TEXT NOT NULL,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (participant_id, endpoint)
+    );
+    INSERT INTO game_state (id, title, version, next_participant_number)
+    VALUES (1, 'Partie existante', 7, 3);
+    INSERT INTO participants (id, participant_number, name, color, token)
+    VALUES
+      (1, 1, 'Alice', '#1D4ED8', 'alice-token'),
+      (2, 2, 'Bob', '#B91C1C', 'bob-token');
+    INSERT INTO push_subscriptions (participant_id, endpoint, p256dh, auth)
+    VALUES
+      (1, 'https://push.test/shared', 'alice-key', 'alice-auth'),
+      (2, 'https://push.test/shared', 'bob-key', 'bob-auth'),
+      (1, 'https://push.test/alice', 'alice-key', 'alice-auth');
+  `);
+  legacy.close();
+
+  let db = openDatabase(dataDir);
+  t.after(() => {
+    if (db.open) db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const remaining = db.prepare('SELECT endpoint FROM push_subscriptions ORDER BY endpoint').all();
+  assert.deepEqual(remaining.map((row) => row.endpoint), ['https://push.test/alice']);
+  const uniqueIndex = db.pragma('index_list(push_subscriptions)').find((index) => (
+    index.name === 'idx_push_subscriptions_endpoint_unique' && index.unique === 1
+  ));
+  assert.ok(uniqueIndex);
+  assert.throws(() => {
+    db.prepare(`
+      INSERT INTO push_subscriptions (participant_id, endpoint, p256dh, auth)
+      VALUES (2, 'https://push.test/alice', 'bob-key', 'bob-auth')
+    `).run();
+  }, /UNIQUE constraint failed/);
+
+  db.close();
+  db = openDatabase(dataDir);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 1);
+});

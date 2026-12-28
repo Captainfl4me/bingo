@@ -33,7 +33,7 @@
   </div>
 
   <% if (!readOnly) { %>
-    <section class="push-panel" data-push-notifications data-config-url="/p/<%= token %>/push-config" data-subscription-url="/p/<%= token %>/push-subscription" hidden>
+    <section class="push-panel" data-push-notifications data-config-url="/p/<%= token %>/push-config" data-subscription-url="/p/<%= token %>/push-subscription" data-status-url="/p/<%= token %>/push-subscription/status" hidden>
       <div>
         <h2>Notifications push</h2>
         <p data-push-message role="status" aria-live="polite">Recevez les nouveautés même lorsque cette page est fermée.</p>

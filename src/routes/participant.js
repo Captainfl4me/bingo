@@ -55,6 +55,14 @@ function createParticipantRouter({ service, pushService }) {
     return res.json({ ok: true, ...pushService.getConfig() });
   });
 
+  router.post('/:token/push-subscription/status', pushLimiter, (req, res, next) => {
+    if (req.participantContext.readOnly) {
+      return next(new AppError(403, 'Cette archive est en lecture seule.', 'game_archived'));
+    }
+    const status = pushService.getSubscriptionStatus(req.participant.id, req.body);
+    return res.json({ ok: true, status });
+  });
+
   router.put('/:token/push-subscription', pushLimiter, (req, res, next) => {
     if (req.participantContext.readOnly) {
       return next(new AppError(403, 'Cette archive est en lecture seule.', 'game_archived'));

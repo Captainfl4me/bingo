@@ -27,7 +27,7 @@ function makeSubscription(endpoint) {
   };
 }
 
-function createPushContext(t, behavior = null) {
+function createPushContext(t, behavior = null, pushLimits = {}) {
   const calls = [];
   const pushClient = {
     setVapidDetails() {},
@@ -42,7 +42,7 @@ function createPushContext(t, behavior = null) {
     VAPID_PUBLIC_KEY: VAPID_KEYS.publicKey,
     VAPID_PRIVATE_KEY: VAPID_KEYS.privateKey,
     VAPID_SUBJECT: 'mailto:admin@bingo.test',
-  }, { pushClient });
+  }, { pushClient, pushLimits });
   return { ...context, calls };
 }
 
@@ -63,8 +63,16 @@ async function mark(context, participant, cellId, marked = true) {
     .expect(200);
 }
 
-function flushDeliveries() {
-  return new Promise((resolve) => setImmediate(resolve));
+function flushDeliveries(context) {
+  return context.app.locals.pushService.drain();
+}
+
+async function waitFor(predicate) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail('Condition push non atteinte dans le délai imparti.');
 }
 
 function createWorker(windows = []) {
@@ -173,6 +181,70 @@ test('les abonnements push sont validés, idempotents et supprimables', async (t
   assert.equal(context.errors.length, 0);
 });
 
+test('un endpoint ne peut appartenir qu’à une seule identité', async (t) => {
+  const context = createPushContext(t);
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  const bob = await addParticipantViaAdmin(context, 'Bob');
+  const endpoint = 'https://push.test/shared-browser';
+  await subscribe(context, alice, endpoint);
+
+  const own = await request(context.app)
+    .post(`/p/${alice.token}/push-subscription/status`)
+    .set('Accept', 'application/json')
+    .send({ endpoint })
+    .expect(200);
+  assert.deepEqual(own.body, { ok: true, status: 'own' });
+
+  const conflict = await request(context.app)
+    .post(`/p/${bob.token}/push-subscription/status`)
+    .set('Accept', 'application/json')
+    .send({ endpoint })
+    .expect(200);
+  assert.deepEqual(conflict.body, { ok: true, status: 'conflict' });
+  assert.equal(JSON.stringify(conflict.body).includes(alice.token), false);
+  assert.equal(JSON.stringify(conflict.body).includes(bob.token), false);
+
+  await request(context.app)
+    .put(`/p/${bob.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send(makeSubscription(endpoint))
+    .expect(409)
+    .expect((response) => assert.equal(response.body.error.code, 'push_subscription_owner_conflict'));
+  await request(context.app)
+    .delete(`/p/${bob.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send({ endpoint })
+    .expect(409)
+    .expect((response) => assert.equal(response.body.error.code, 'push_subscription_owner_conflict'));
+  assert.equal(context.db.prepare('SELECT participant_id FROM push_subscriptions WHERE endpoint = ?').get(endpoint).participant_id, alice.id);
+
+  context.service.updateGrid('Partie privée', makeLabels());
+  await flushDeliveries(context);
+  assert.equal(context.calls.length, 1);
+  assert.equal(context.calls[0].subscription.endpoint, endpoint);
+  assert.equal(context.calls[0].payload.url, `https://bingo.test/p/${alice.token}`);
+  assert.equal(context.calls[0].payload.url.includes(bob.token), false);
+
+  await request(context.app)
+    .delete(`/p/${alice.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send({ endpoint })
+    .expect(200);
+  const missing = await request(context.app)
+    .post(`/p/${alice.token}/push-subscription/status`)
+    .set('Accept', 'application/json')
+    .send({ endpoint })
+    .expect(200);
+  assert.deepEqual(missing.body, { ok: true, status: 'none' });
+  await request(context.app)
+    .delete(`/p/${alice.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send({ endpoint })
+    .expect(404)
+    .expect((response) => assert.equal(response.body.error.code, 'push_subscription_not_found'));
+  assert.equal(context.errors.length, 0);
+});
+
 test('les événements notifient les bons destinataires avec leur propre lien d’ouverture', async (t) => {
   const context = createPushContext(t);
   const alice = await addParticipantViaAdmin(context, 'Alice');
@@ -182,7 +254,7 @@ test('les événements notifient les bons destinataires avec leur propre lien d�
   const cellId = context.service.getPublicState().cells[0].id;
 
   await mark(context, alice, cellId);
-  await flushDeliveries();
+  await flushDeliveries(context);
   assert.equal(context.calls.length, 1);
   assert.equal(context.calls[0].subscription.endpoint, 'https://push.test/bob');
   assert.match(context.calls[0].payload.body, /Alice a coché/);
@@ -190,12 +262,13 @@ test('les événements notifient les bons destinataires avec leur propre lien d�
   assert.equal(context.calls[0].payload.title.includes(bob.token), false);
   assert.equal(context.calls[0].payload.body.includes(bob.token), false);
   assert.equal(context.calls[0].options.TTL, 86400);
+  assert.equal(context.calls[0].options.timeout, 10000);
 
   await mark(context, alice, cellId);
-  await flushDeliveries();
+  await flushDeliveries(context);
   assert.equal(context.calls.length, 1);
   await mark(context, alice, cellId, false);
-  await flushDeliveries();
+  await flushDeliveries(context);
   assert.equal(context.calls.length, 2);
   assert.match(context.calls[1].payload.body, /Alice a décoché/);
 
@@ -205,7 +278,7 @@ test('les événements notifient les bons destinataires avec leur propre lien d�
     .type('form')
     .send({ title: 'Soirée push', labels: makeLabels('Défi') })
     .expect(303);
-  await flushDeliveries();
+  await flushDeliveries(context);
   assert.equal(context.calls.length, 4);
   assert.deepEqual(context.calls.slice(2).map((call) => call.subscription.endpoint).sort(), [
     'https://push.test/alice',
@@ -213,10 +286,10 @@ test('les événements notifient les bons destinataires avec leur propre lien d�
   ]);
 
   await admin.post('/admin/reset-marks').expect(303);
-  await flushDeliveries();
+  await flushDeliveries(context);
   assert.equal(context.calls.length, 6);
   await admin.post('/admin/finalize').expect(303);
-  await flushDeliveries();
+  await flushDeliveries(context);
   assert.equal(context.calls.length, 8);
   assert.match(context.calls[7].payload.body, /partie est terminée/);
 
@@ -255,7 +328,7 @@ test('les abonnements expirés sont purgés et les erreurs push ne bloquent pas 
   await subscribe(context, healthy, 'https://push.test/healthy');
 
   const response = await mark(context, alice, context.service.getPublicState().cells[0].id);
-  await flushDeliveries();
+  await flushDeliveries(context);
   assert.equal(response.body.ok, true);
   assert.equal(context.calls.length, 3);
   const remaining = context.db.prepare('SELECT endpoint FROM push_subscriptions ORDER BY endpoint').all()
@@ -274,6 +347,114 @@ test('les abonnements expirés sont purgés et les erreurs push ne bloquent pas 
   assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 2);
   await admin.post('/admin/reset-game').expect(303);
   assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 0);
+});
+
+test('les quotas par participant et globaux sont appliqués sans bloquer un renouvellement', async (t) => {
+  const context = createPushContext(t, null, {
+    maxSubscriptionsPerParticipant: 1,
+    maxSubscriptionsTotal: 2,
+  });
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  const bob = await addParticipantViaAdmin(context, 'Bob');
+  const charlie = await addParticipantViaAdmin(context, 'Charlie');
+
+  await subscribe(context, alice, 'https://push.test/alice-1');
+  await subscribe(context, alice, 'https://push.test/alice-1');
+  await request(context.app)
+    .put(`/p/${alice.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send(makeSubscription('https://push.test/alice-2'))
+    .expect(409)
+    .expect((response) => assert.equal(response.body.error.code, 'push_subscription_limit'));
+
+  await subscribe(context, bob, 'https://push.test/bob-1');
+  await request(context.app)
+    .put(`/p/${charlie.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send(makeSubscription('https://push.test/charlie-1'))
+    .expect(409)
+    .expect((response) => assert.equal(response.body.error.code, 'push_subscription_limit'));
+  assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 2);
+  assert.equal(context.errors.length, 0);
+});
+
+test('la réponse du jeu n’attend pas les envois et la concurrence reste bornée', async (t) => {
+  const resolvers = [];
+  let active = 0;
+  let maxActive = 0;
+  const context = createPushContext(t, () => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    return new Promise((resolve) => {
+      resolvers.push(() => {
+        active -= 1;
+        resolve({ statusCode: 201 });
+      });
+    });
+  }, { concurrency: 2, sendTimeoutMs: 1234 });
+
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  const bob = await addParticipantViaAdmin(context, 'Bob');
+  const charlie = await addParticipantViaAdmin(context, 'Charlie');
+  const dave = await addParticipantViaAdmin(context, 'Dave');
+  await subscribe(context, bob, 'https://push.test/bob');
+  await subscribe(context, charlie, 'https://push.test/charlie');
+  await subscribe(context, dave, 'https://push.test/dave');
+
+  const response = await mark(context, alice, context.service.getPublicState().cells[0].id);
+  assert.equal(response.body.ok, true);
+  await waitFor(() => context.calls.length === 2);
+  assert.equal(context.calls.length, 2);
+  assert.equal(maxActive, 2);
+  assert.equal(context.calls.every((call) => call.options.timeout === 1234), true);
+
+  resolvers.shift()();
+  await waitFor(() => context.calls.length === 3);
+  assert.equal(maxActive, 2);
+  resolvers.splice(0).forEach((resolve) => resolve());
+  await flushDeliveries(context);
+  assert.equal(context.calls.length, 3);
+  assert.equal(active, 0);
+  assert.equal(context.errors.length, 0);
+});
+
+test('une file pleine applique une backpressure sans bloquer le jeu', async (t) => {
+  const resolvers = [];
+  const context = createPushContext(t, () => new Promise((resolve) => {
+    resolvers.push(() => resolve({ statusCode: 201 }));
+  }), { queueLimit: 1 });
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  const endpoint = 'https://push.test/alice';
+  await subscribe(context, alice, endpoint);
+  const pushService = context.app.locals.pushService;
+
+  const first = pushService.handleEvent({ type: 'grid-updated' });
+  const dropped = await pushService.handleEvent({ type: 'grid-updated' });
+  assert.deepEqual(dropped, { status: 'dropped', reason: 'queue_full' });
+  assert.equal(context.calls.length, 0);
+
+  await waitFor(() => context.calls.length === 1);
+  resolvers.shift()();
+  await first;
+  await flushDeliveries(context);
+  assert.equal(context.calls.length, 1);
+  assert.equal(context.errors.length, 1);
+  assert.equal(String(context.errors[0]).includes(endpoint), false);
+  assert.equal(String(context.errors[0]).includes(alice.token), false);
+});
+
+test('un événement devenu obsolète est ignoré sans lire les nouveaux identifiants', async (t) => {
+  const context = createPushContext(t);
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  await subscribe(context, alice, 'https://push.test/alice');
+  const pushService = context.app.locals.pushService;
+
+  const handling = pushService.handleEvent({ type: 'grid-updated' });
+  context.service.touch();
+  assert.deepEqual(await handling, []);
+  await flushDeliveries(context);
+  assert.equal(context.calls.length, 0);
+  assert.equal(context.errors.length, 0);
 });
 
 test('le service worker affiche la notification sans exposer le jeton dans son texte', async () => {

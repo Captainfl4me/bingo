@@ -14,16 +14,25 @@ function keyBytes(value = PUBLIC_KEY) {
   return Uint8Array.from(Buffer.from(value, 'base64url'));
 }
 
-function jsonResponse(payload, ok = true) {
-  return { ok, json: async () => payload };
+function jsonResponse(payload, ok = true, status = 200) {
+  return { ok, status, json: async () => payload };
 }
 
-function createBrowser({ initialEndpoint = null, initialKey = null, failPutTimes = 0 } = {}) {
+function createBrowser({
+  initialEndpoint = null,
+  initialKey = null,
+  initialStatus = 'none',
+  failPutTimes = 0,
+  failStatusTimes = 0,
+  putConflict = false,
+} = {}) {
   const requests = [];
   const subscriptions = [];
   let clickHandler;
   let current = null;
-  let remainingFailures = failPutTimes;
+  let remainingPutFailures = failPutTimes;
+  let remainingStatusFailures = failStatusTimes;
+  let serverStatus = initialStatus;
 
   function makeSubscription(endpoint, applicationServerKey) {
     const subscription = {
@@ -55,7 +64,11 @@ function createBrowser({ initialEndpoint = null, initialKey = null, failPutTimes
   const message = { textContent: '' };
   const panel = {
     hidden: true,
-    dataset: { configUrl: '/config', subscriptionUrl: '/subscription' },
+    dataset: {
+      configUrl: '/config',
+      subscriptionUrl: '/subscription',
+      statusUrl: '/status',
+    },
     querySelector: (selector) => {
       if (selector === '[data-push-toggle]') return button;
       if (selector === '[data-push-message]') return message;
@@ -101,9 +114,40 @@ function createBrowser({ initialEndpoint = null, initialKey = null, failPutTimes
     if (url === '/config') {
       return jsonResponse({ ok: true, enabled: true, publicKey: PUBLIC_KEY });
     }
-    if (method === 'PUT' && remainingFailures > 0) {
-      remainingFailures -= 1;
-      return jsonResponse({ ok: false, error: { message: 'Échec test' } }, false);
+    if (url === '/status' && method === 'POST') {
+      if (remainingStatusFailures > 0) {
+        remainingStatusFailures -= 1;
+        return jsonResponse({ ok: false, error: { message: 'Échec test' } }, false, 500);
+      }
+      return jsonResponse({ ok: true, status: serverStatus });
+    }
+    if (url === '/subscription' && method === 'PUT') {
+      if (putConflict) {
+        return jsonResponse({
+          ok: false,
+          error: { message: 'Conflit propriétaire', code: 'push_subscription_owner_conflict' },
+        }, false, 409);
+      }
+      if (remainingPutFailures > 0) {
+        remainingPutFailures -= 1;
+        return jsonResponse({ ok: false, error: { message: 'Échec test' } }, false, 500);
+      }
+      serverStatus = 'own';
+      return jsonResponse({ ok: true });
+    }
+    if (url === '/subscription' && method === 'DELETE') {
+      if (serverStatus !== 'own') {
+        const conflict = serverStatus === 'conflict';
+        return jsonResponse({
+          ok: false,
+          error: {
+            message: 'Propriété non confirmée',
+            code: conflict ? 'push_subscription_owner_conflict' : 'push_subscription_not_found',
+          },
+        }, false, conflict ? 409 : 404);
+      }
+      serverStatus = 'none';
+      return jsonResponse({ ok: true });
     }
     return jsonResponse({ ok: true });
   }
@@ -130,8 +174,13 @@ function createBrowser({ initialEndpoint = null, initialKey = null, failPutTimes
 }
 
 async function settle() {
-  await new Promise((resolve) => setImmediate(resolve));
-  await new Promise((resolve) => setImmediate(resolve));
+  for (let index = 0; index < 5; index += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+function methods(browser) {
+  return browser.requests.map((request) => request.method);
 }
 
 test('le bouton active puis désactive l’abonnement navigateur et serveur', async () => {
@@ -143,26 +192,58 @@ test('le bouton active puis désactive l’abonnement navigateur et serveur', as
   await browser.click();
   assert.equal(browser.subscriptions.length, 1);
   assert.equal(browser.subscriptions[0].options.userVisibleOnly, true);
-  assert.deepEqual([...browser.requests.map((request) => request.method)], ['GET', 'PUT']);
+  assert.deepEqual(methods(browser), ['GET', 'PUT']);
   assert.equal(browser.requests[1].body.endpoint, 'https://push.test/new');
   assert.equal(browser.button.textContent, 'Désactiver les notifications');
 
   await browser.click();
-  assert.deepEqual([...browser.requests.map((request) => request.method)], ['GET', 'PUT', 'DELETE']);
+  assert.deepEqual(methods(browser), ['GET', 'PUT', 'DELETE']);
   assert.equal(browser.requests[2].body.endpoint, 'https://push.test/new');
   assert.equal(browser.getCurrent(), null);
   assert.equal(browser.button.textContent, 'Activer les notifications');
 });
 
-test('une ancienne clé VAPID remplace proprement l’abonnement existant', async () => {
+test('un abonnement existant exige un consentement explicite avant son PUT', async () => {
   const browser = createBrowser({
-    initialEndpoint: 'https://push.test/old',
-    initialKey: Uint8Array.from([1, 2, 3]),
+    initialEndpoint: 'https://push.test/existing',
+    initialStatus: 'none',
   });
   await settle();
 
-  assert.deepEqual([...browser.requests.map((request) => request.method)], ['GET', 'DELETE']);
-  assert.equal(browser.requests[1].body.endpoint, 'https://push.test/old');
+  assert.deepEqual(methods(browser), ['GET', 'POST']);
+  assert.equal(browser.button.textContent, 'Activer les notifications');
+  assert.match(browser.message.textContent, /Confirme l’activation/);
+  assert.equal(browser.getCurrent().unsubscribed, false);
+
+  await browser.click();
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'PUT']);
+  assert.equal(browser.button.textContent, 'Désactiver les notifications');
+});
+
+test('un abonnement dont la propriété est confirmée ne fait aucun PUT automatique', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/existing',
+    initialStatus: 'own',
+  });
+  await settle();
+
+  assert.deepEqual(methods(browser), ['GET', 'POST']);
+  assert.equal(browser.button.textContent, 'Désactiver les notifications');
+  await browser.click();
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'DELETE']);
+  assert.equal(browser.getCurrent(), null);
+});
+
+test('une ancienne clé VAPID est remplacée uniquement après confirmation de propriété', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/old',
+    initialKey: Uint8Array.from([1, 2, 3]),
+    initialStatus: 'own',
+  });
+  await settle();
+
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'DELETE']);
+  assert.equal(browser.requests[2].body.endpoint, 'https://push.test/old');
   assert.equal(browser.getCurrent(), null);
   assert.equal(browser.button.textContent, 'Activer les notifications');
 
@@ -171,30 +252,80 @@ test('une ancienne clé VAPID remplace proprement l’abonnement existant', asyn
   assert.deepEqual([...browser.subscriptions[0].options.applicationServerKey], [...keyBytes()]);
 });
 
-test('le bouton réessaie l’initialisation après un échec serveur', async () => {
+test('une ancienne clé sans preuve de propriété ne provoque jamais un unsubscribe', async () => {
+  for (const initialStatus of ['none', 'conflict']) {
+    const browser = createBrowser({
+      initialEndpoint: 'https://push.test/old',
+      initialKey: Uint8Array.from([1, 2, 3]),
+      initialStatus,
+    });
+    await settle();
+
+    assert.deepEqual(methods(browser), ['GET', 'POST']);
+    assert.equal(browser.getCurrent().unsubscribed, false);
+    assert.equal(browser.button.disabled, true);
+    assert.match(browser.message.textContent, /autre profil de navigateur/);
+    await browser.click();
+    assert.deepEqual(methods(browser), ['GET', 'POST']);
+  }
+});
+
+test('un conflit de propriété bloque toute association et tout unsubscribe', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/shared',
+    initialStatus: 'conflict',
+  });
+  await settle();
+
+  assert.deepEqual(methods(browser), ['GET', 'POST']);
+  assert.equal(browser.getCurrent().unsubscribed, false);
+  assert.equal(browser.button.disabled, true);
+  assert.match(browser.message.textContent, /autre profil de navigateur/);
+});
+
+test('le bouton réessaie l’initialisation après un échec du statut', async () => {
   const browser = createBrowser({
     initialEndpoint: 'https://push.test/existing',
-    failPutTimes: 1,
+    initialStatus: 'none',
+    failStatusTimes: 1,
   });
   await settle();
   assert.equal(browser.button.textContent, 'Réessayer');
   assert.equal(browser.message.textContent, 'Échec test');
 
   await browser.click();
-  assert.deepEqual([...browser.requests.map((request) => request.method)], ['GET', 'PUT', 'GET', 'PUT']);
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'GET', 'POST']);
+  assert.equal(browser.button.textContent, 'Activer les notifications');
+  await browser.click();
   assert.equal(browser.button.textContent, 'Désactiver les notifications');
-  assert.equal(browser.getCurrent().endpoint, 'https://push.test/existing');
 });
 
-test('un nouvel abonnement local est retiré si son enregistrement échoue', async () => {
+test('un échec de PUT ne désabonne jamais automatiquement le navigateur', async () => {
   const browser = createBrowser({ failPutTimes: 1 });
   await settle();
   await browser.click();
 
-  assert.equal(browser.getCurrent(), null);
-  assert.equal(browser.subscriptions[0].subscription.unsubscribed, true);
+  assert.equal(browser.getCurrent().endpoint, 'https://push.test/new');
+  assert.equal(browser.subscriptions[0].subscription.unsubscribed, false);
   assert.equal(browser.message.textContent, 'Échec test');
+  assert.equal(browser.button.textContent, 'Activer les notifications');
+
   await browser.click();
   assert.equal(browser.getCurrent().endpoint, 'https://push.test/new');
   assert.equal(browser.button.textContent, 'Désactiver les notifications');
+});
+
+test('un conflit au PUT conserve l’abonnement local sans unsubscribe', async () => {
+  const browser = createBrowser({
+    initialEndpoint: 'https://push.test/shared',
+    initialStatus: 'none',
+    putConflict: true,
+  });
+  await settle();
+  await browser.click();
+
+  assert.deepEqual(methods(browser), ['GET', 'POST', 'PUT']);
+  assert.equal(browser.getCurrent().unsubscribed, false);
+  assert.equal(browser.button.disabled, true);
+  assert.equal(browser.message.textContent, 'Conflit propriétaire');
 });

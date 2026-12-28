@@ -3,6 +3,14 @@
 const webPush = require('web-push');
 const { AppError } = require('./errors');
 
+const DEFAULT_LIMITS = Object.freeze({
+  maxSubscriptionsPerParticipant: 5,
+  maxSubscriptionsTotal: 1000,
+  queueLimit: 100,
+  concurrency: 5,
+  sendTimeoutMs: 10000,
+});
+
 function normalizeEndpoint(value) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 4096) {
     throw new AppError(400, 'Le point d’accès push est invalide.', 'validation_error');
@@ -15,7 +23,7 @@ function normalizeEndpoint(value) {
     throw new AppError(400, 'Le point d’accès push est invalide.', 'validation_error');
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.hash) {
-    throw new AppError(400, 'Le point d’accès push doit être une URL HTTPS valide.', 'validation_error');
+    throw new AppError(400, 'Le point d’accès push doit être une URL HTTPS valide.');
   }
   return value;
 }
@@ -43,13 +51,35 @@ function normalizeSubscription(value) {
   };
 }
 
+function ownerConflict() {
+  return new AppError(
+    409,
+    'Cet appareil est déjà associé à une autre identité. Utilise un autre profil de navigateur.',
+    'push_subscription_owner_conflict',
+  );
+}
+
 class PushService {
-  constructor({ db, config, logger = console, client = webPush }) {
+  constructor({ db, config, logger = console, client = webPush, limits = {} }) {
     this.db = db;
     this.config = config;
     this.logger = logger;
     this.client = client;
     this.enabled = Boolean(config.vapid);
+    this.limits = {};
+
+    for (const [name, fallback] of Object.entries(DEFAULT_LIMITS)) {
+      const value = limits[name] ?? fallback;
+      if (!Number.isInteger(value) || value <= 0) {
+        throw new Error(`La limite push ${name} doit être un entier positif.`);
+      }
+      this.limits[name] = value;
+    }
+
+    this.queue = [];
+    this.pending = new Set();
+    this.processing = false;
+    this.processScheduled = false;
 
     if (this.enabled) {
       this.client.setVapidDetails(
@@ -67,33 +97,94 @@ class PushService {
     };
   }
 
+  getSubscriptionStatus(participantId, value) {
+    const endpoint = normalizeEndpoint(value?.endpoint);
+    const existing = this.db.prepare(
+      'SELECT participant_id FROM push_subscriptions WHERE endpoint = ?',
+    ).get(endpoint);
+    if (!existing) return 'none';
+    return existing.participant_id === participantId ? 'own' : 'conflict';
+  }
+
   saveSubscription(participantId, value) {
     const subscription = normalizeSubscription(value);
-    const game = this.db.prepare('SELECT status FROM game_state WHERE id = 1').get();
-    if (game.status !== 'active') {
-      throw new AppError(409, 'Cette archive est en lecture seule.', 'game_archived');
-    }
-    const participant = this.db.prepare('SELECT id FROM participants WHERE id = ?').get(participantId);
-    if (!participant) {
-      throw new AppError(404, 'Participant introuvable.', 'participant_not_found');
-    }
+    const save = this.db.transaction(() => {
+      const game = this.db.prepare('SELECT status FROM game_state WHERE id = 1').get();
+      if (game.status !== 'active') {
+        throw new AppError(409, 'Cette archive est en lecture seule.', 'game_archived');
+      }
+      const participant = this.db.prepare('SELECT id FROM participants WHERE id = ?').get(participantId);
+      if (!participant) {
+        throw new AppError(404, 'Participant introuvable.', 'participant_not_found');
+      }
 
-    this.db.prepare(`
-      INSERT INTO push_subscriptions (participant_id, endpoint, p256dh, auth)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(participant_id, endpoint) DO UPDATE SET
-        p256dh = excluded.p256dh,
-        auth = excluded.auth,
-        created_at = CURRENT_TIMESTAMP
-    `).run(participantId, subscription.endpoint, subscription.p256dh, subscription.auth);
+      const existing = this.db.prepare(
+        'SELECT participant_id FROM push_subscriptions WHERE endpoint = ?',
+      ).get(subscription.endpoint);
+      if (existing && existing.participant_id !== participantId) {
+        throw ownerConflict();
+      }
+
+      if (existing) {
+        this.db.prepare(`
+          UPDATE push_subscriptions
+          SET p256dh = ?, auth = ?, created_at = CURRENT_TIMESTAMP
+          WHERE endpoint = ? AND participant_id = ?
+        `).run(
+          subscription.p256dh,
+          subscription.auth,
+          subscription.endpoint,
+          participantId,
+        );
+        return;
+      }
+
+      const ownCount = this.db.prepare(
+        'SELECT COUNT(*) AS count FROM push_subscriptions WHERE participant_id = ?',
+      ).get(participantId).count;
+      if (ownCount >= this.limits.maxSubscriptionsPerParticipant) {
+        throw new AppError(
+          409,
+          'Tu as atteint la limite d’appareils pour ce participant.',
+          'push_subscription_limit',
+        );
+      }
+
+      const totalCount = this.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count;
+      if (totalCount >= this.limits.maxSubscriptionsTotal) {
+        throw new AppError(
+          409,
+          'La limite globale d’abonnements push est atteinte.',
+          'push_subscription_limit',
+        );
+      }
+
+      this.db.prepare(`
+        INSERT INTO push_subscriptions (participant_id, endpoint, p256dh, auth)
+        VALUES (?, ?, ?, ?)
+      `).run(participantId, subscription.endpoint, subscription.p256dh, subscription.auth);
+    });
+    save.immediate();
   }
 
   removeSubscription(participantId, value) {
     const endpoint = normalizeEndpoint(value?.endpoint);
-    this.db.prepare(`
-      DELETE FROM push_subscriptions
-      WHERE participant_id = ? AND endpoint = ?
-    `).run(participantId, endpoint);
+    const remove = this.db.transaction(() => {
+      const existing = this.db.prepare(
+        'SELECT participant_id FROM push_subscriptions WHERE endpoint = ?',
+      ).get(endpoint);
+      if (!existing) {
+        throw new AppError(404, 'Abonnement push introuvable.', 'push_subscription_not_found');
+      }
+      if (existing.participant_id !== participantId) {
+        throw ownerConflict();
+      }
+      this.db.prepare(`
+        DELETE FROM push_subscriptions
+        WHERE participant_id = ? AND endpoint = ?
+      `).run(participantId, endpoint);
+    });
+    remove.immediate();
   }
 
   getEventContent(event) {
@@ -138,36 +229,118 @@ class PushService {
     `).all(...parameters);
   }
 
-  async handleEvent(event) {
-    if (!this.enabled) return [];
-    const content = this.getEventContent(event);
+  async sendToRecipient(recipient, content) {
+    const payload = JSON.stringify({
+      title: content.title,
+      body: content.body,
+      url: `${this.config.baseUrl}/p/${encodeURIComponent(recipient.token)}`,
+      tag: `bingo-participant-${recipient.participant_id}`,
+    });
+
+    try {
+      await this.client.sendNotification({
+        endpoint: recipient.endpoint,
+        keys: { p256dh: recipient.p256dh, auth: recipient.auth },
+      }, payload, { TTL: 86400, timeout: this.limits.sendTimeoutMs });
+      return { id: recipient.id, status: 'sent' };
+    } catch (error) {
+      if ([404, 410].includes(error.statusCode)) {
+        this.db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(recipient.id);
+        return { id: recipient.id, status: 'expired' };
+      }
+      this.logger.error(`Notification push non envoyée (statut ${error.statusCode || 'inconnu'}).`);
+      return { id: recipient.id, status: 'failed' };
+    }
+  }
+
+  async deliverEvent(item) {
+    const game = this.db.prepare('SELECT version FROM game_state WHERE id = 1').get();
+    if (game.version !== item.version) return [];
+
+    const content = this.getEventContent(item.event);
     if (!content) return [];
     const recipients = this.listRecipients(content.excludeParticipantId);
+    const results = new Array(recipients.length);
+    let nextIndex = 0;
 
-    return Promise.all(recipients.map(async (recipient) => {
-      const payload = JSON.stringify({
-        title: content.title,
-        body: content.body,
-        url: `${this.config.baseUrl}/p/${encodeURIComponent(recipient.token)}`,
-        tag: `bingo-participant-${recipient.participant_id}`,
-      });
-
-      try {
-        await this.client.sendNotification({
-          endpoint: recipient.endpoint,
-          keys: { p256dh: recipient.p256dh, auth: recipient.auth },
-        }, payload, { TTL: 86400 });
-        return { id: recipient.id, status: 'sent' };
-      } catch (error) {
-        if ([404, 410].includes(error.statusCode)) {
-          this.db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(recipient.id);
-          return { id: recipient.id, status: 'expired' };
-        }
-        this.logger.error(`Notification push non envoyée (statut ${error.statusCode || 'inconnu'}).`);
-        return { id: recipient.id, status: 'failed' };
+    const worker = async () => {
+      while (nextIndex < recipients.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await this.sendToRecipient(recipients[index], content);
       }
-    }));
+    };
+
+    const workerCount = Math.min(this.limits.concurrency, recipients.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    return results;
+  }
+
+  scheduleProcessing() {
+    if (this.processing || this.processScheduled || this.queue.length === 0) return;
+    this.processScheduled = true;
+    setImmediate(() => {
+      this.processScheduled = false;
+      this.processQueue();
+    });
+  }
+
+  processQueue() {
+    if (this.processing) return;
+    this.processing = true;
+
+    (async () => {
+      while (this.queue.length > 0) {
+        const item = this.queue.shift();
+        try {
+          item.resolve(await this.deliverEvent(item));
+        } catch (error) {
+          item.reject(error);
+        } finally {
+          this.pending.delete(item);
+        }
+      }
+    })().catch((error) => {
+      this.logger.error(error);
+      while (this.queue.length > 0) {
+        const item = this.queue.shift();
+        this.pending.delete(item);
+        item.reject(error);
+      }
+    }).finally(() => {
+      this.processing = false;
+      if (this.queue.length > 0) this.scheduleProcessing();
+    });
+  }
+
+  handleEvent(event) {
+    if (!this.enabled) return Promise.resolve([]);
+    if (this.pending.size >= this.limits.queueLimit) {
+      this.logger.error('File de notifications push pleine : événement ignoré.');
+      return Promise.resolve({ status: 'dropped', reason: 'queue_full' });
+    }
+
+    // Une seule lecture bornée évite de réutiliser des identifiants après un reset.
+    // Les notifications best-effort devenues obsolètes sont ignorées dans deliverEvent().
+    const version = this.db.prepare('SELECT version FROM game_state WHERE id = 1').get().version;
+    return new Promise((resolve, reject) => {
+      const item = { event, version, resolve, reject };
+      this.queue.push(item);
+      this.pending.add(item);
+      this.scheduleProcessing();
+    });
+  }
+
+  async drain() {
+    while (this.pending.size > 0 || this.processing || this.processScheduled) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
   }
 }
 
-module.exports = { PushService, normalizeEndpoint, normalizeSubscription };
+module.exports = {
+  PushService,
+  DEFAULT_LIMITS,
+  normalizeEndpoint,
+  normalizeSubscription,
+};

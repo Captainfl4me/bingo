@@ -10,9 +10,9 @@ const { wantsJson, sameOriginOnly } = require('./http');
 const { createAdminRouter } = require('./routes/admin');
 const { createParticipantRouter } = require('./routes/participant');
 
-function createApp({ config, db, logger = console, pushClient }) {
+function createApp({ config, db, logger = console, pushClient, pushLimits }) {
   const app = express();
-  const pushService = new PushService({ db, config, logger, client: pushClient });
+  const pushService = new PushService({ db, config, logger, client: pushClient, limits: pushLimits });
   const service = new GameService(db, {
     onEvent: (event) => {
       try {
@@ -39,6 +39,7 @@ function createApp({ config, db, logger = console, pushClient }) {
   app.set('view engine', 'ejs');
   app.set('views', path.join(__dirname, 'views'));
   app.locals.gameService = service;
+  app.locals.pushService = pushService;
 
   app.use(helmet({
     referrerPolicy: { policy: 'same-origin' },
