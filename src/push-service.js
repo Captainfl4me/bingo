@@ -1,7 +1,9 @@
 'use strict';
 
+const { isIP } = require('node:net');
 const webPush = require('web-push');
 const { AppError } = require('./errors');
+const { createPublicAgent, isPublicAddress } = require('./push-security');
 
 const DEFAULT_LIMITS = Object.freeze({
   maxSubscriptionsPerParticipant: 5,
@@ -11,7 +13,7 @@ const DEFAULT_LIMITS = Object.freeze({
   sendTimeoutMs: 10000,
 });
 
-function normalizeEndpoint(value) {
+function normalizeEndpoint(value, allowedOrigins = null, { checkDestination = true } = {}) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 4096) {
     throw new AppError(400, 'Le point d’accès push est invalide.', 'validation_error');
   }
@@ -24,6 +26,15 @@ function normalizeEndpoint(value) {
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.hash) {
     throw new AppError(400, 'Le point d’accès push doit être une URL HTTPS valide.');
+  }
+
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  const originAllowed = !allowedOrigins || allowedOrigins.includes(url.origin);
+  const hostnameAllowed = hostname !== 'localhost'
+    && !hostname.endsWith('.localhost')
+    && (isIP(hostname) === 0 || isPublicAddress(hostname));
+  if (checkDestination && (!originAllowed || !hostnameAllowed)) {
+    throw new AppError(403, 'Cette destination push est interdite.', 'push_endpoint_not_allowed');
   }
   return value;
 }
@@ -40,12 +51,12 @@ function normalizeKey(value, field, maxLength) {
   return value;
 }
 
-function normalizeSubscription(value) {
+function normalizeSubscription(value, allowedOrigins = null) {
   if (!value || typeof value !== 'object' || !value.keys || typeof value.keys !== 'object') {
     throw new AppError(400, 'L’abonnement push est invalide.', 'validation_error');
   }
   return {
-    endpoint: normalizeEndpoint(value.endpoint),
+    endpoint: normalizeEndpoint(value.endpoint, allowedOrigins),
     p256dh: normalizeKey(value.keys.p256dh, 'La clé publique push', 512),
     auth: normalizeKey(value.keys.auth, 'Le secret d’authentification push', 256),
   };
@@ -66,6 +77,7 @@ class PushService {
     this.logger = logger;
     this.client = client;
     this.enabled = Boolean(config.vapid);
+    this.allowedOrigins = config.pushAllowedOrigins || null;
     this.limits = {};
 
     for (const [name, fallback] of Object.entries(DEFAULT_LIMITS)) {
@@ -98,7 +110,7 @@ class PushService {
   }
 
   getSubscriptionStatus(participantId, value) {
-    const endpoint = normalizeEndpoint(value?.endpoint);
+    const endpoint = normalizeEndpoint(value?.endpoint, null, { checkDestination: false });
     const existing = this.db.prepare(
       'SELECT participant_id FROM push_subscriptions WHERE endpoint = ?',
     ).get(endpoint);
@@ -107,7 +119,7 @@ class PushService {
   }
 
   saveSubscription(participantId, value) {
-    const subscription = normalizeSubscription(value);
+    const subscription = normalizeSubscription(value, this.allowedOrigins);
     const save = this.db.transaction(() => {
       const game = this.db.prepare('SELECT status FROM game_state WHERE id = 1').get();
       if (game.status !== 'active') {
@@ -168,7 +180,7 @@ class PushService {
   }
 
   removeSubscription(participantId, value) {
-    const endpoint = normalizeEndpoint(value?.endpoint);
+    const endpoint = normalizeEndpoint(value?.endpoint, null, { checkDestination: false });
     const remove = this.db.transaction(() => {
       const existing = this.db.prepare(
         'SELECT participant_id FROM push_subscriptions WHERE endpoint = ?',
@@ -238,10 +250,15 @@ class PushService {
     });
 
     try {
+      const endpoint = normalizeEndpoint(recipient.endpoint, this.allowedOrigins);
       await this.client.sendNotification({
-        endpoint: recipient.endpoint,
+        endpoint,
         keys: { p256dh: recipient.p256dh, auth: recipient.auth },
-      }, payload, { TTL: 86400, timeout: this.limits.sendTimeoutMs });
+      }, payload, {
+        TTL: 86400,
+        timeout: this.limits.sendTimeoutMs,
+        agent: createPublicAgent(),
+      });
       return { id: recipient.id, status: 'sent' };
     } catch (error) {
       if ([404, 410].includes(error.statusCode)) {

@@ -27,7 +27,7 @@ function makeSubscription(endpoint) {
   };
 }
 
-function createPushContext(t, behavior = null, pushLimits = {}) {
+function createPushContext(t, behavior = null, pushLimits = {}, envOverrides = {}) {
   const calls = [];
   const pushClient = {
     setVapidDetails() {},
@@ -42,6 +42,7 @@ function createPushContext(t, behavior = null, pushLimits = {}) {
     VAPID_PUBLIC_KEY: VAPID_KEYS.publicKey,
     VAPID_PRIVATE_KEY: VAPID_KEYS.privateKey,
     VAPID_SUBJECT: 'mailto:admin@bingo.test',
+    ...envOverrides,
   }, { pushClient, pushLimits });
   return { ...context, calls };
 }
@@ -243,6 +244,91 @@ test('un endpoint ne peut appartenir qu’à une seule identité', async (t) => 
     .expect(404)
     .expect((response) => assert.equal(response.body.error.code, 'push_subscription_not_found'));
   assert.equal(context.errors.length, 0);
+});
+
+test('les destinations locales, privées et hors allowlist sont refusées par HTTP', async (t) => {
+  const openContext = createPushContext(t);
+  const openAlice = await addParticipantViaAdmin(openContext, 'Alice');
+  for (const endpoint of [
+    'https://127.0.0.1/internal',
+    'https://10.0.0.1/internal',
+    'https://[::1]/internal',
+    'https://localhost/internal',
+  ]) {
+    await request(openContext.app)
+      .put(`/p/${openAlice.token}/push-subscription`)
+      .set('Accept', 'application/json')
+      .send(makeSubscription(endpoint))
+      .expect(403)
+      .expect((response) => assert.equal(response.body.error.code, 'push_endpoint_not_allowed'));
+  }
+
+  const restrictedContext = createPushContext(t, null, {}, {
+    PUSH_ALLOWED_ORIGINS: 'https://push.test',
+  });
+  const restrictedAlice = await addParticipantViaAdmin(restrictedContext, 'Alice');
+  await request(restrictedContext.app)
+    .put(`/p/${restrictedAlice.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send(makeSubscription('https://evil.test/push'))
+    .expect(403)
+    .expect((response) => assert.equal(response.body.error.code, 'push_endpoint_not_allowed'));
+  await subscribe(restrictedContext, restrictedAlice, 'https://push.test/allowed');
+  assert.equal(restrictedContext.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 1);
+});
+
+test('la destination est revérifiée à l’envoi avec un agent filtré sans keep-alive', async (t) => {
+  const context = createPushContext(t, null, {}, {
+    PUSH_ALLOWED_ORIGINS: 'https://push.test',
+  });
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  await subscribe(context, alice, 'https://push.test/allowed');
+
+  context.service.updateGrid('Première version', makeLabels());
+  await flushDeliveries(context);
+  assert.equal(context.calls.length, 1);
+  const agent = context.calls[0].options.agent;
+  assert.equal(agent.keepAlive, false);
+  assert.equal(typeof agent.options.lookup, 'function');
+  agent.destroy();
+
+  context.db.prepare('DELETE FROM push_subscriptions').run();
+  context.db.prepare(`
+    INSERT INTO push_subscriptions (participant_id, endpoint, p256dh, auth)
+    VALUES (?, 'https://evil.test/stored', 'key', 'auth')
+  `).run(alice.id);
+  context.service.updateGrid('Seconde version', makeLabels());
+  await flushDeliveries(context);
+
+  assert.equal(context.calls.length, 1);
+  assert.equal(context.errors.length, 1);
+  assert.equal(String(context.errors[0]).includes('https://evil.test/stored'), false);
+  assert.equal(String(context.errors[0]).includes(alice.token), false);
+});
+
+test('un abonnement devenu interdit reste consultable et révocable', async (t) => {
+  const context = createPushContext(t, null, {}, {
+    PUSH_ALLOWED_ORIGINS: 'https://push.test',
+  });
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  const endpoint = 'https://127.0.0.1/stored';
+  context.db.prepare(`
+    INSERT INTO push_subscriptions (participant_id, endpoint, p256dh, auth)
+    VALUES (?, ?, 'key', 'auth')
+  `).run(alice.id, endpoint);
+
+  const status = await request(context.app)
+    .post(`/p/${alice.token}/push-subscription/status`)
+    .set('Accept', 'application/json')
+    .send({ endpoint })
+    .expect(200);
+  assert.deepEqual(status.body, { ok: true, status: 'own' });
+  await request(context.app)
+    .delete(`/p/${alice.token}/push-subscription`)
+    .set('Accept', 'application/json')
+    .send({ endpoint })
+    .expect(200);
+  assert.equal(context.db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions').get().count, 0);
 });
 
 test('les événements notifient les bons destinataires avec leur propre lien d’ouverture', async (t) => {

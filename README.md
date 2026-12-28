@@ -96,6 +96,8 @@ npx web-push generate-vapid-keys
 
 Renseignez ensuite `VAPID_PUBLIC_KEY` et `VAPID_PRIVATE_KEY` dans l’environnement. `VAPID_SUBJECT` accepte une adresse `mailto:` ou une URL de contact ; à défaut, `BASE_URL` est utilisée. Redémarrez l’application après toute modification. La clé privée doit rester secrète et ne doit jamais être commitée.
 
+Pour limiter les fournisseurs utilisables, définissez `PUSH_ALLOWED_ORIGINS` avec des origines HTTPS exactes séparées par des virgules, par exemple `https://fcm.googleapis.com,https://updates.push.services.mozilla.com`. Cette allowlist est vérifiée à l’enregistrement et à chaque envoi. Sans allowlist, les destinations publiques restent possibles, mais `localhost`, les IP locales/privées et les adresses non publiques sont refusés. Chaque envoi utilise une nouvelle connexion dont la résolution DNS est filtrée, ce qui bloque aussi les rebonds DNS vers une adresse interne. En complément, il est recommandé de restreindre les connexions sortantes du conteneur par pare-feu ou proxy vers les fournisseurs nécessaires.
+
 Sur la page d’une partie active, le bouton **« Activer les notifications »** apparaît si le navigateur et la configuration le permettent. Le participant doit accepter la demande de permission du navigateur et confirmer explicitement l’association de l’appareil à son lien. Un endpoint n’appartient qu’à une seule identité : s’il est déjà associé à un autre lien, un autre profil de navigateur est nécessaire. La désactivation n’est proposée qu’après confirmation de cette propriété. HTTPS est obligatoire hors loopback local ; sur iPhone et iPad, le site doit être ajouté à l’écran d’accueil.
 
 Les participants sont notifiés lorsqu’un autre participant coche ou décoche une case, lorsque l’organisateur modifie la grille ou réinitialise les cochages, et lorsque la partie se termine. L’auteur d’un cochage ne reçoit pas sa propre notification. Les envois sont effectués en arrière-plan dans une file bornée à 100 événements, avec 5 envois simultanés maximum et un timeout de 10 secondes : une indisponibilité du service push ne bloque pas les actions sur la grille. Les événements devenus obsolètes après une nouvelle mutation sont ignorés. Chaque participant peut enregistrer jusqu’à 5 appareils, dans une limite globale de 1000 abonnements.
@@ -183,6 +185,7 @@ Les liens participants sont limités par jeton, mais les échecs de connexion ad
 | `VAPID_PUBLIC_KEY` | vide | Clé publique Web Push ; à définir avec la clé privée |
 | `VAPID_PRIVATE_KEY` | vide | Clé privée Web Push secrète ; à définir avec la clé publique |
 | `VAPID_SUBJECT` | `BASE_URL` | Contact `mailto:` ou URL utilisé pour identifier l’expéditeur push |
+| `PUSH_ALLOWED_ORIGINS` | vide | Origines HTTPS exactes autorisées pour les endpoints push, séparées par des virgules |
 | `NODE_ENV` | `development` | Active les réglages de production avec `production` |
 
 ## Tests

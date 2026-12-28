@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadConfig, parseBaseUrl, parsePort } = require('../src/config');
+const { loadConfig, parseBaseUrl, parsePort, parsePushAllowedOrigins } = require('../src/config');
 const { colorForIndex, contrastText } = require('../src/colors');
 
 test('la configuration valide le port et refuse les chemins dans BASE_URL', () => {
@@ -75,6 +75,31 @@ test('les clés VAPID sont optionnelles mais doivent être configurées ensemble
     VAPID_PUBLIC_KEY: 'publique',
     VAPID_PRIVATE_KEY: 'privée',
   }).vapid.subject, 'https://bingo.test');
+});
+
+test('les origines push autorisées sont normalisées et validées', () => {
+  assert.equal(parsePushAllowedOrigins(undefined), null);
+  assert.equal(parsePushAllowedOrigins(''), null);
+  assert.deepEqual(
+    parsePushAllowedOrigins('https://push.test/, https://fcm.googleapis.com,https://push.test'),
+    ['https://push.test', 'https://fcm.googleapis.com'],
+  );
+  assert.equal(loadConfig({
+    NODE_ENV: 'test',
+    BASE_URL: 'https://bingo.test',
+    PUSH_ALLOWED_ORIGINS: 'https://push.test',
+  }).pushAllowedOrigins[0], 'https://push.test');
+
+  for (const value of [
+    'http://push.test',
+    'https://push.test/path',
+    'https://push.test/?query=1',
+    'https://user:secret@push.test',
+    'https://push.test,,https://other.test',
+    'not-a-url',
+  ]) {
+    assert.throws(() => parsePushAllowedOrigins(value), /PUSH_ALLOWED_ORIGINS/, value);
+  }
 });
 
 test('les couleurs générées restent des couleurs hex avec un texte contrasté', () => {

@@ -25,6 +25,36 @@ function parseBaseUrl(value, port) {
   return url.origin;
 }
 
+function parsePushAllowedOrigins(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error('PUSH_ALLOWED_ORIGINS doit contenir des origines HTTPS séparées par des virgules.');
+  }
+
+  const entries = value.split(',').map((entry) => entry.trim());
+  const origins = entries.map((entry) => {
+    let url;
+    try {
+      url = new URL(entry);
+    } catch {
+      throw new Error('PUSH_ALLOWED_ORIGINS contient une origine invalide.');
+    }
+    if (
+      !entry
+      || url.protocol !== 'https:'
+      || url.pathname !== '/'
+      || url.search
+      || url.hash
+      || url.username
+      || url.password
+    ) {
+      throw new Error('PUSH_ALLOWED_ORIGINS exige des origines HTTPS sans chemin, query string ni fragment.');
+    }
+    return url.origin;
+  });
+  return [...new Set(origins)];
+}
+
 function loadConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV || 'development';
   const port = parsePort(env.PORT);
@@ -60,6 +90,7 @@ function loadConfig(env = process.env) {
       subject: env.VAPID_SUBJECT || baseUrl,
     }
     : null;
+  const pushAllowedOrigins = parsePushAllowedOrigins(env.PUSH_ALLOWED_ORIGINS);
 
   return {
     nodeEnv,
@@ -70,7 +101,8 @@ function loadConfig(env = process.env) {
     dataDir: path.resolve(env.DATA_DIR || path.join(process.cwd(), 'data')),
     trustProxy,
     vapid,
+    pushAllowedOrigins,
   };
 }
 
-module.exports = { loadConfig, parseBaseUrl, parsePort };
+module.exports = { loadConfig, parseBaseUrl, parsePort, parsePushAllowedOrigins };
