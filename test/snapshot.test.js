@@ -68,6 +68,7 @@ test('la clôture conserve un état final complet sans jeton et bloque les modif
   assert.equal(game.currentSnapshotId, snapshot.id);
   assert.deepEqual(simplifyCells(service.getPublicState()), simplifyCells(before));
   assert.throws(() => service.setMark(alice.id, cells[0].id, false), { status: 409, code: 'game_archived' });
+  assert.throws(() => service.setParticipantColor(alice.id, '#FF0000'), { status: 409, code: 'game_archived' });
   assert.throws(() => service.addParticipant('Eve'), { status: 409, code: 'game_archived' });
   assert.throws(() => service.updateGrid('Autre', makeLabels('Autre')), { status: 409, code: 'game_archived' });
   assert.throws(() => service.resetMarks(), { status: 409, code: 'game_archived' });
@@ -172,6 +173,7 @@ test('les routes admin et participant exposent l’historique sans permettre de 
   assert.match(participantPage.text, /Partie terminée/);
   assert.match(participantPage.text, /disabled aria-disabled="true"/);
   assert.equal(participantPage.text.includes('name="marked"'), false);
+  assert.equal(participantPage.text.includes('name="color"'), false);
 
   const state = await request(context.app)
     .get(`/p/${alice.token}/state`)
@@ -184,6 +186,13 @@ test('les routes admin et participant exposent l’historique sans permettre de 
 
   const forbidden = await markRequest(context.app, alice, cellId, false).expect(403);
   assert.equal(forbidden.body.error.code, 'game_archived');
+  const forbiddenColor = await request(context.app)
+    .post(`/p/${alice.token}/color`)
+    .type('form')
+    .send({ color: '#FF0000' })
+    .set('Accept', 'application/json')
+    .expect(403);
+  assert.equal(forbiddenColor.body.error.code, 'game_archived');
   await adminSession
     .post(`${context.adminPath}/participants`)
     .type('form')

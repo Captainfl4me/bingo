@@ -7,8 +7,15 @@
     <p><%= readOnly ? 'Cette partie est terminée. Vous pouvez consulter son état final sans le modifier.' : 'Cliquez sur une case pour ajouter ou retirer votre couleur.' %></p>
   </div>
   <div class="current-player">
-    <span class="avatar" style="--avatar-color: <%= participant.color %>; --avatar-text: <%= participant.textColor %>" aria-hidden="true"><%= participant.initial %></span>
+    <span class="avatar" data-current-avatar style="--avatar-color: <%= participant.color %>; --avatar-text: <%= participant.textColor %>" aria-hidden="true"><%= participant.initial %></span>
     <div><small><%= readOnly ? 'Archive consultée en tant que' : 'Vous jouez en tant que' %></small><strong><%= participant.name %></strong></div>
+    <% if (!readOnly) { %>
+      <form method="post" action="/p/<%= token %>/color" class="color-form" data-color-form>
+        <label class="sr-only" for="color-input">Ma couleur</label>
+        <input type="color" id="color-input" name="color" value="<%= participant.color %>" title="Choisir ma couleur" data-color-input>
+        <button type="submit" class="secondary outline">Changer</button>
+      </form>
+    <% } %>
   </div>
 </div>
 

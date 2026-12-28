@@ -16,6 +16,7 @@ function createParticipantRouter({ service }) {
   const router = express.Router();
   const stateLimiter = tokenRateLimit({ windowMs: 60 * 1000, limit: 120 });
   const markLimiter = tokenRateLimit({ windowMs: 60 * 1000, limit: 120 });
+  const colorLimiter = tokenRateLimit({ windowMs: 60 * 1000, limit: 30 });
 
   router.use('/:token', (req, res, next) => {
     const context = service.resolveParticipant(req.params.token);
@@ -56,6 +57,18 @@ function createParticipantRouter({ service }) {
       Number(req.params.cellId),
       parseMarked(req.body?.marked),
     );
+    if (wantsJson(req)) {
+      return res.json({ ok: true, ...result, state: service.getPublicState() });
+    }
+    return res.redirect(303, `/p/${encodeURIComponent(req.params.token)}`);
+  });
+
+  router.post('/:token/color', colorLimiter, (req, res, next) => {
+    if (req.participantContext.readOnly) {
+      return next(new AppError(403, 'Cette archive est en lecture seule.', 'game_archived'));
+    }
+
+    const result = service.setParticipantColor(req.participant.id, req.body?.color);
     if (wantsJson(req)) {
       return res.json({ ok: true, ...result, state: service.getPublicState() });
     }

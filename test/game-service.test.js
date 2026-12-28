@@ -9,7 +9,7 @@ const { createTestContext, makeLabels } = require('./helpers');
 const { openDatabase } = require('../src/db');
 const { GameService } = require('../src/game-service');
 const { DEFAULT_CELL_LABELS, DEFAULT_TITLE } = require('../src/defaults');
-const { PALETTE } = require('../src/colors');
+const { PALETTE, contrastText } = require('../src/colors');
 
 test('la base initialise une partie et exactement 25 cases', (t) => {
   const { service } = createTestContext(t);
@@ -114,6 +114,38 @@ test('le cochage explicite est transactionnel, idempotent et isolé par particip
   assert.throws(() => service.setMark(alice.id, 9999, true), { status: 404 });
   assert.throws(() => service.setMark(alice.id, Number.NaN, true), { status: 400 });
   assert.throws(() => service.setMark(alice.id, cellId, 'true'), { status: 400 });
+});
+
+test('les participants changent leur couleur avec validation, idempotence et version incrémentée', (t) => {
+  const { service } = createTestContext(t);
+  const alice = service.addParticipant('Alice');
+  const bob = service.addParticipant('Bob');
+  const version = service.getGame().version;
+
+  assert.deepEqual(service.setParticipantColor(alice.id, ' #ff0000 '), { changed: true, version: version + 1 });
+  let state = service.getPublicState();
+  const aliceState = state.participants.find((player) => player.id === alice.id);
+  assert.equal(aliceState.color, '#FF0000');
+  assert.equal(aliceState.textColor, contrastText('#FF0000'));
+  assert.equal(state.participants.find((player) => player.id === bob.id).color, PALETTE[1]);
+
+  assert.deepEqual(service.setParticipantColor(alice.id, '#FF0000'), { changed: false, version: version + 1 });
+  assert.equal(service.getGame().version, version + 1);
+
+  assert.throws(() => service.setParticipantColor(alice.id, 'rouge'), { status: 400, code: 'validation_error' });
+  assert.throws(() => service.setParticipantColor(alice.id, '#12345'), { status: 400 });
+  assert.throws(() => service.setParticipantColor(alice.id, '#1234567'), { status: 400 });
+  assert.throws(() => service.setParticipantColor(alice.id, 0xFF0000), { status: 400 });
+  assert.throws(() => service.setParticipantColor(alice.id, undefined), { status: 400 });
+  assert.throws(() => service.setParticipantColor(9999, '#FF0000'), { status: 404, code: 'participant_not_found' });
+  assert.throws(() => service.setParticipantColor('invalide', '#FF0000'), { status: 400 });
+  assert.equal(service.getGame().version, version + 1);
+
+  const cellId = state.cells[0].id;
+  service.setMark(alice.id, cellId, true);
+  state = service.getPublicState();
+  assert.equal(state.cells[0].marks[0].color, '#FF0000');
+  assert.equal(state.cells[0].marks[0].textColor, contrastText('#FF0000'));
 });
 
 test('les resets et suppressions nettoient les marques sans supprimer les mauvais enregistrements', (t) => {

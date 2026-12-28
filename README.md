@@ -10,6 +10,7 @@ Application web simple pour compléter une **grille de bingo 5 × 5 commune**. C
 - Administration par mot de passe d’environnement, sans identifiant ni jeton dans l’URL.
 - Liens personnels longs et aléatoires, sans identifiant ni mot de passe.
 - Couleur automatique et persistante, avec initiale pour rester lisible sans distinguer uniquement les couleurs.
+- Couleur modifiable par chaque participant depuis son lien personnel, sans compte ni intervention de l’organisateur.
 - Cochage et décochage limité au participant connecté par son lien.
 - Synchronisation toutes les 2,5 secondes et après chaque action.
 - Formulaires POST utilisables sans JavaScript.
