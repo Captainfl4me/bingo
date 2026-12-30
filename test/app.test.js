@@ -39,6 +39,7 @@ test('les pages publiques, les assets et les en-têtes de sécurité répondent 
   const css = await request(context.app).get('/css/app.css').expect('Content-Type', /text\/css/).expect(200);
   assert.match(css.text, /grid-template-columns: repeat\(var\(--grid-size, 5\), minmax\(44px, 1fr\)\)/);
   assert.match(css.text, /@media \(max-width: 640px\)[\s\S]*?\.bingo-grid\s*\{[^}]*overflow-x: auto;/);
+  assert.match(css.text, /@media \(max-width: 640px\)[\s\S]*?\.bingo-cell__label\s*\{[^}]*font-size: clamp\(0\.6rem, 2\.5vw, 0\.72rem\);[^}]*-webkit-line-clamp: 5;/);
   await request(context.app).get('/js/participant.js').expect('Content-Type', /javascript/).expect(200);
 
   const login = await request(context.app).get('/admin/login').expect(200);
