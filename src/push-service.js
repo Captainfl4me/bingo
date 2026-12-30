@@ -332,6 +332,13 @@ class PushService {
         excludeParticipantId: event.participantId,
       };
     }
+    if (event.type === 'line-completed') {
+      return {
+        title: game.title,
+        body: '🎉 Bingo ! Une ligne vient d’être complétée.',
+        excludeParticipantId: event.participantId,
+      };
+    }
     if (event.type === 'grid-updated') {
       return { title: game.title, body: 'La grille vient d’être mise à jour.', excludeParticipantId: null };
     }

@@ -1489,6 +1489,106 @@ input:disabled {
   transform: none;
 }
 
+/* Bingo : ligne complétée */
+.bingo-cell--winning {
+  border-color: #f59e0b;
+  background: linear-gradient(135deg, #fef3c7, #fde68a);
+  box-shadow: 0 0 0 2px #f59e0b, 0 8px 24px rgba(245, 158, 11, 0.25);
+  animation: bingo-win 0.6s ease-out;
+}
+
+.bingo-cell--winning .bingo-cell__number {
+  color: #b45309;
+}
+
+@keyframes bingo-win {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 2px #f59e0b, 0 8px 24px rgba(245, 158, 11, 0.25);
+  }
+  40% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 4px #fbbf24, 0 12px 32px rgba(245, 158, 11, 0.45);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 2px #f59e0b, 0 8px 24px rgba(245, 158, 11, 0.25);
+  }
+}
+
+.bingo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0.85rem 1.25rem;
+  border: 1px solid #fcd34d;
+  border-radius: 0.85rem;
+  background: linear-gradient(135deg, #fef3c7, #fde68a);
+  color: #92400e;
+  font-size: 1rem;
+  font-weight: 800;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(-0.5rem);
+  transition: opacity 300ms ease, transform 300ms ease;
+  pointer-events: none;
+}
+
+.bingo-banner.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bingo-cell--winning {
+    animation: none;
+  }
+
+  .bingo-banner {
+    transition: none;
+  }
+}
+
+/* Confettis */
+.confetti-container {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 9999;
+}
+
+.confetti {
+  position: absolute;
+  top: -2rem;
+  left: var(--confetti-left);
+  width: var(--confetti-size);
+  height: calc(var(--confetti-size) * 0.6);
+  border-radius: 2px;
+  background: var(--confetti-color);
+  opacity: 0.9;
+  animation: confetti-fall var(--confetti-duration) var(--confetti-delay) ease-in forwards;
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translate3d(0, -2rem, 0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--confetti-drift), 110vh, 0) rotate(var(--confetti-rotation));
+    opacity: 0.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confetti-container {
+    display: none;
+  }
+}
+
 .snapshot-player-list .player-legend__item small {
   margin-left: 0.25rem;
   color: var(--muted-color);
