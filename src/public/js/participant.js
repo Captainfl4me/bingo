@@ -201,18 +201,34 @@
     }, 5000);
   }
 
-  function animateNewLines(state) {
-    const gridSize = Number(game.dataset.gridSize);
-    const lines = Array.isArray(state.completedLines)
-      ? state.completedLines
-      : detectCompletedLines(state.cells, gridSize);
-    const newLines = lines.filter((line) => !animatedLines.has(lineKey(line)));
-    if (newLines.length === 0) return;
+  function updateWinningLines(lines) {
+    const currentKeys = new Set(lines.map(lineKey));
+    const winningCellIds = new Set(lines.flatMap((line) => line.cellIds));
 
+    for (const form of forms) {
+      const button = form.querySelector('[data-cell-button]');
+      if (!button) continue;
+      button.classList.toggle('bingo-cell--winning', winningCellIds.has(Number(form.dataset.cellId)));
+    }
+
+    for (const key of [...animatedLines]) {
+      if (!currentKeys.has(key)) animatedLines.delete(key);
+    }
+    const newLines = lines.filter((line) => !animatedLines.has(lineKey(line)));
     for (const line of newLines) {
       animatedLines.add(lineKey(line));
     }
-    showBingoBanner();
+    if (newLines.length > 0) showBingoBanner();
+  }
+
+  function celebrateInitialLines() {
+    const gridSize = Number(game.dataset.gridSize);
+    const cells = forms.map((form, index) => ({
+      id: Number(form.dataset.cellId),
+      position: index + 1,
+      marks: [...form.querySelector('[data-cell-marks]').children],
+    }));
+    updateWinningLines(detectCompletedLines(cells, gridSize));
   }
 
   function renderState(state) {
@@ -267,19 +283,7 @@
     const currentLines = Array.isArray(state.completedLines)
       ? state.completedLines
       : detectCompletedLines(state.cells, gridSize);
-    const currentKeys = new Set(currentLines.map(lineKey));
-    const winningCellIds = new Set(currentLines.flatMap((line) => line.cellIds));
-
-    for (const form of forms) {
-      const button = form.querySelector('[data-cell-button]');
-      if (!button) continue;
-      button.classList.toggle('bingo-cell--winning', winningCellIds.has(Number(form.dataset.cellId)));
-    }
-
-    for (const key of [...animatedLines]) {
-      if (!currentKeys.has(key)) animatedLines.delete(key);
-    }
-    animateNewLines(state);
+    updateWinningLines(currentLines);
 
     currentVersion = state.version;
     game.dataset.version = String(state.version);
@@ -431,6 +435,8 @@
     stop('Archive en lecture seule.', false);
     return;
   }
+
+  celebrateInitialLines();
 
   forms.forEach((form) => {
     form.addEventListener('submit', (event) => {

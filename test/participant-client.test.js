@@ -142,7 +142,7 @@ async function flushPromises() {
   }
 }
 
-function loadParticipant(t, responses, { ids = [1, 2], gridSize = 5, readonly = false } = {}) {
+function loadParticipant(t, responses, { ids = [1, 2], gridSize = 5, readonly = false, initialMarks = {} } = {}) {
   const previousGlobals = new Map();
   for (const name of ['document', 'window', 'fetch']) {
     previousGlobals.set(name, Object.getOwnPropertyDescriptor(global, name));
@@ -217,6 +217,9 @@ function loadParticipant(t, responses, { ids = [1, 2], gridSize = 5, readonly = 
     form.queries.set('input[name="marked"]', markedInput);
     form.queries.set('[data-cell-label]', label);
     form.queries.set('[data-cell-marks]', marks);
+    for (let i = 0; i < (initialMarks[id] || 0); i += 1) {
+      marks.children.push(new FakeElement());
+    }
     return form;
   });
   game.forms = forms;
@@ -742,4 +745,35 @@ test('la détection locale fonctionne sans completedLines dans le state', async 
   assert.equal(client.forms[2].queries.get('[data-cell-button]').classList.values.has('bingo-cell--winning'), false);
   const banner = client.createdElements.find((el) => el.dataset.bingoBanner === 'true');
   assert.ok(banner, 'Le bandeau doit apparaître grâce à la détection locale');
+});
+
+test('une ligne déjà complète est célébrée dès l’ouverture sans appel réseau', (t) => {
+  const client = loadParticipant(t, [], {
+    ids: [1, 2, 3, 4],
+    gridSize: 2,
+    initialMarks: { 1: 1, 2: 2 },
+  });
+
+  assert.equal(client.calls.length, 0);
+  assert.equal(client.forms[0].queries.get('[data-cell-button]').classList.values.has('bingo-cell--winning'), true);
+  assert.equal(client.forms[1].queries.get('[data-cell-button]').classList.values.has('bingo-cell--winning'), true);
+  assert.equal(client.forms[2].queries.get('[data-cell-button]').classList.values.has('bingo-cell--winning'), false);
+  const banner = client.createdElements.find((el) => el.dataset.bingoBanner === 'true');
+  assert.ok(banner, 'Le bandeau doit apparaître dès l’ouverture');
+  assert.equal(banner.classList.values.has('is-visible'), true);
+  const confettiContainer = client.document.body.children.find((el) => el.className === 'confetti-container');
+  assert.ok(confettiContainer, 'Les confettis doivent être lancés dès l’ouverture');
+});
+
+test('aucune célébration à l’ouverture sans ligne complète', (t) => {
+  const client = loadParticipant(t, [], {
+    ids: [1, 2, 3, 4],
+    gridSize: 2,
+    initialMarks: { 1: 1 },
+  });
+
+  assert.equal(client.calls.length, 0);
+  assert.equal(client.forms[0].queries.get('[data-cell-button]').classList.values.has('bingo-cell--winning'), false);
+  assert.equal(client.createdElements.some((el) => el.dataset.bingoBanner === 'true'), false);
+  assert.equal(client.document.body.children.length, 0);
 });
