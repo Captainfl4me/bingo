@@ -279,3 +279,86 @@ test('les données survivent à la fermeture et à la réouverture de SQLite', (
   assert.equal(reopened.cells[0].label, 'Persistant 1');
   assert.equal(reopened.cells[0].marks[0].id, participant.id);
 });
+
+test('detectCompletedLines détecte les lignes, colonnes et diagonales complètes', (t) => {
+  const { service } = createTestContext(t);
+  const alice = service.addParticipant('Alice');
+  const bob = service.addParticipant('Bob');
+  const state = service.getPublicState();
+  const cellId = (pos) => state.cells.find((c) => c.position === pos).id;
+
+  assert.deepEqual(service.getPublicState().completedLines, []);
+
+  // Ligne 0 complète (positions 1-5), cochée par deux joueurs différents
+  for (let pos = 1; pos <= 5; pos += 1) {
+    service.setMark(pos % 2 === 0 ? alice.id : bob.id, cellId(pos), true);
+  }
+  let lines = service.getPublicState().completedLines;
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].type, 'row');
+  assert.equal(lines[0].index, 0);
+  assert.equal(lines[0].cellIds.length, 5);
+
+  // Colonne 0 complète (positions 1, 6, 11, 16, 21)
+  for (const pos of [6, 11, 16, 21]) {
+    service.setMark(alice.id, cellId(pos), true);
+  }
+  lines = service.getPublicState().completedLines;
+  assert.equal(lines.length, 2);
+  assert.ok(lines.some((l) => l.type === 'col' && l.index === 0));
+
+  // Diagonale principale (positions 1, 7, 13, 19, 25)
+  for (const pos of [7, 13, 19, 25]) {
+    service.setMark(bob.id, cellId(pos), true);
+  }
+  lines = service.getPublicState().completedLines;
+  assert.equal(lines.length, 3);
+  assert.ok(lines.some((l) => l.type === 'diag' && l.index === 0));
+
+  // Décocher la position 5 (cochée par Bob) casse uniquement la ligne 0
+  service.setMark(bob.id, cellId(5), false);
+  lines = service.getPublicState().completedLines;
+  assert.equal(lines.length, 2);
+  assert.ok(lines.some((l) => l.type === 'col' && l.index === 0));
+  assert.ok(lines.some((l) => l.type === 'diag' && l.index === 0));
+
+  // Décocher la position 1 (cochée par Bob) casse la colonne 0 et la diagonale
+  service.setMark(bob.id, cellId(1), false);
+  lines = service.getPublicState().completedLines;
+  assert.equal(lines.length, 0);
+});
+
+test('setMark émet line-completed uniquement pour les nouvelles lignes', (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-lines-'));
+  t.after(() => { fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const db = openDatabase(dataDir);
+  t.after(() => { if (db.open) db.close(); });
+  const events = [];
+  const service = new GameService(db, { onEvent: (event) => events.push(event) });
+  const alice = service.addParticipant('Alice');
+  const state = service.getPublicState();
+  const cellId = (pos) => state.cells.find((c) => c.position === pos).id;
+
+  // Cocher 4 cases de la première ligne : pas encore de bingo
+  for (let pos = 1; pos <= 4; pos += 1) {
+    service.setMark(alice.id, cellId(pos), true);
+  }
+  assert.equal(events.filter((e) => e.type === 'line-completed').length, 0);
+
+  // Cocher la 5ème case : bingo !
+  service.setMark(alice.id, cellId(5), true);
+  const lineEvents = events.filter((e) => e.type === 'line-completed');
+  assert.equal(lineEvents.length, 1);
+  assert.equal(lineEvents[0].participantId, alice.id);
+  assert.equal(lineEvents[0].lines.length, 1);
+  assert.equal(lineEvents[0].lines[0].type, 'row');
+
+  // Re-cocher une case déjà cochée : idempotent, pas de nouvel événement
+  service.setMark(alice.id, cellId(5), true);
+  assert.equal(events.filter((e) => e.type === 'line-completed').length, 1);
+
+  // Décocher puis recocher : la ligne redevient complète, nouvel événement
+  service.setMark(alice.id, cellId(3), false);
+  service.setMark(alice.id, cellId(3), true);
+  assert.equal(events.filter((e) => e.type === 'line-completed').length, 2);
+});

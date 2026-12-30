@@ -992,3 +992,30 @@ test('le clic ouvre ou donne le focus uniquement à une URL participant de même
   });
   assert.equal(externalWorker.opened.length, 0);
 });
+
+test('une ligne complétée notifie tous les abonnés sauf son auteur', async (t) => {
+  const context = createPushContext(t);
+  const alice = await addParticipantViaAdmin(context, 'Alice');
+  const bob = await addParticipantViaAdmin(context, 'Bob');
+  await subscribe(context, alice, 'https://push.test/alice');
+  await subscribe(context, bob, 'https://push.test/bob');
+  const state = context.service.getPublicState();
+  const cellId = (pos) => state.cells.find((c) => c.position === pos).id;
+
+  // Alice coche les 4 premières cases de la ligne 0
+  for (let pos = 1; pos <= 4; pos += 1) {
+    await mark(context, alice, cellId(pos));
+  }
+  await flushDeliveries(context);
+  const callsBefore = context.calls.length;
+
+  // Bob coche la 5ème case : la ligne est complète, Alice est notifiée, pas Bob
+  await mark(context, bob, cellId(5));
+  await flushDeliveries(context);
+  const lineCalls = context.calls.slice(callsBefore);
+  const bingoCalls = lineCalls.filter((call) => /Bingo/.test(call.payload.body));
+  assert.equal(bingoCalls.length, 1);
+  assert.equal(bingoCalls[0].subscription.endpoint, 'https://push.test/alice');
+  assert.match(bingoCalls[0].payload.body, /Bingo ! Une ligne vient d’être complétée\./);
+  assert.equal(bingoCalls[0].payload.url, `https://bingo.test/p/${alice.token}`);
+});

@@ -19,6 +19,8 @@
   let refreshPromise = null;
   let stopped = false;
   let reloadRequested = false;
+  const animatedLines = new Set();
+  let bingoBannerTimeout = null;
 
   function setStatus(message, isError = false) {
     statusMessage.textContent = message;
@@ -103,6 +105,116 @@
     return item;
   }
 
+  function lineKey(line) {
+    return `${line.type}:${line.index}`;
+  }
+
+  function detectCompletedLines(cells, gridSize) {
+    if (!Array.isArray(cells) || !Number.isInteger(gridSize) || gridSize < 1) return [];
+    const byPosition = new Map();
+    for (const cell of cells) {
+      byPosition.set(cell.position, cell);
+    }
+
+    const isComplete = (positions) => positions.every((pos) => {
+      const cell = byPosition.get(pos);
+      return cell && Array.isArray(cell.marks) && cell.marks.length > 0;
+    });
+
+    const lines = [];
+    for (let row = 0; row < gridSize; row += 1) {
+      const positions = [];
+      for (let col = 0; col < gridSize; col += 1) {
+        positions.push(row * gridSize + col + 1);
+      }
+      if (isComplete(positions)) {
+        lines.push({ type: 'row', index: row, cellIds: positions.map((pos) => byPosition.get(pos).id) });
+      }
+    }
+
+    for (let col = 0; col < gridSize; col += 1) {
+      const positions = [];
+      for (let row = 0; row < gridSize; row += 1) {
+        positions.push(row * gridSize + col + 1);
+      }
+      if (isComplete(positions)) {
+        lines.push({ type: 'col', index: col, cellIds: positions.map((pos) => byPosition.get(pos).id) });
+      }
+    }
+
+    const diag1 = [];
+    const diag2 = [];
+    for (let i = 0; i < gridSize; i += 1) {
+      diag1.push(i * gridSize + i + 1);
+      diag2.push(i * gridSize + (gridSize - 1 - i) + 1);
+    }
+    if (isComplete(diag1)) {
+      lines.push({ type: 'diag', index: 0, cellIds: diag1.map((pos) => byPosition.get(pos).id) });
+    }
+    if (isComplete(diag2)) {
+      lines.push({ type: 'diag', index: 1, cellIds: diag2.map((pos) => byPosition.get(pos).id) });
+    }
+
+    return lines;
+  }
+
+  const CONFETTI_COLORS = ['#f59e0b', '#ef4444', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#fbbf24'];
+
+  function launchConfettis() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const container = document.createElement('div');
+    container.className = 'confetti-container';
+    container.setAttribute('aria-hidden', 'true');
+    const count = 90;
+    for (let i = 0; i < count; i += 1) {
+      const confetti = document.createElement('span');
+      confetti.className = 'confetti';
+      confetti.style.setProperty('--confetti-left', `${Math.random() * 100}%`);
+      confetti.style.setProperty('--confetti-color', CONFETTI_COLORS[i % CONFETTI_COLORS.length]);
+      confetti.style.setProperty('--confetti-delay', `${Math.random() * 0.5}s`);
+      confetti.style.setProperty('--confetti-duration', `${2.5 + Math.random() * 2}s`);
+      confetti.style.setProperty('--confetti-size', `${6 + Math.random() * 8}px`);
+      confetti.style.setProperty('--confetti-drift', `${(Math.random() - 0.5) * 200}px`);
+      confetti.style.setProperty('--confetti-rotation', `${Math.random() * 720 - 360}deg`);
+      container.append(confetti);
+    }
+    document.body.append(container);
+    window.setTimeout(() => container.remove(), 5000);
+  }
+
+  function showBingoBanner() {
+    let banner = document.querySelector('[data-bingo-banner]');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.className = 'bingo-banner';
+      banner.setAttribute('role', 'status');
+      banner.setAttribute('aria-live', 'polite');
+      banner.dataset.bingoBanner = 'true';
+      banner.textContent = '🎉 Bingo ! Une ligne est complétée.';
+      game.prepend(banner);
+    }
+    banner.classList.add('is-visible');
+    launchConfettis();
+    if (bingoBannerTimeout) window.clearTimeout(bingoBannerTimeout);
+    bingoBannerTimeout = window.setTimeout(() => {
+      banner.classList.remove('is-visible');
+    }, 5000);
+  }
+
+  function animateNewLines(state) {
+    const gridSize = Number(game.dataset.gridSize);
+    const lines = Array.isArray(state.completedLines)
+      ? state.completedLines
+      : detectCompletedLines(state.cells, gridSize);
+    const newLines = lines.filter((line) => !animatedLines.has(lineKey(line)));
+    if (newLines.length === 0) return;
+
+    for (const line of newLines) {
+      animatedLines.add(lineKey(line));
+    }
+    showBingoBanner();
+  }
+
   function renderState(state) {
     if (stopped || reloadRequested || !state || state.version < currentVersion) return;
     const cellIds = forms.map((form) => String(form.dataset.cellId));
@@ -150,6 +262,25 @@
       ...state.participants.map((player) => createLegendItem(player)),
     );
     game.querySelector('[data-participant-count]').textContent = String(state.participants.length);
+
+    const gridSize = Number(game.dataset.gridSize);
+    const currentLines = Array.isArray(state.completedLines)
+      ? state.completedLines
+      : detectCompletedLines(state.cells, gridSize);
+    const currentKeys = new Set(currentLines.map(lineKey));
+    const winningCellIds = new Set(currentLines.flatMap((line) => line.cellIds));
+
+    for (const form of forms) {
+      const button = form.querySelector('[data-cell-button]');
+      if (!button) continue;
+      button.classList.toggle('bingo-cell--winning', winningCellIds.has(Number(form.dataset.cellId)));
+    }
+
+    for (const key of [...animatedLines]) {
+      if (!currentKeys.has(key)) animatedLines.delete(key);
+    }
+    animateNewLines(state);
+
     currentVersion = state.version;
     game.dataset.version = String(state.version);
     if (state.status === 'archived') {

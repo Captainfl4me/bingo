@@ -45,6 +45,75 @@ function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
 }
 
+function detectCompletedLines(cells, gridSize) {
+  if (!Array.isArray(cells) || !Number.isInteger(gridSize) || gridSize < 1) return [];
+  const byPosition = new Map();
+  for (const cell of cells) {
+    byPosition.set(cell.position, cell);
+  }
+
+  const isComplete = (positions) => positions.every((pos) => {
+    const cell = byPosition.get(pos);
+    return cell && Array.isArray(cell.marks) && cell.marks.length > 0;
+  });
+
+  const lines = [];
+  for (let row = 0; row < gridSize; row += 1) {
+    const positions = [];
+    for (let col = 0; col < gridSize; col += 1) {
+      positions.push(row * gridSize + col + 1);
+    }
+    if (isComplete(positions)) {
+      lines.push({
+        type: 'row',
+        index: row,
+        cellIds: positions.map((pos) => byPosition.get(pos).id),
+      });
+    }
+  }
+
+  for (let col = 0; col < gridSize; col += 1) {
+    const positions = [];
+    for (let row = 0; row < gridSize; row += 1) {
+      positions.push(row * gridSize + col + 1);
+    }
+    if (isComplete(positions)) {
+      lines.push({
+        type: 'col',
+        index: col,
+        cellIds: positions.map((pos) => byPosition.get(pos).id),
+      });
+    }
+  }
+
+  const diag1 = [];
+  const diag2 = [];
+  for (let i = 0; i < gridSize; i += 1) {
+    diag1.push(i * gridSize + i + 1);
+    diag2.push(i * gridSize + (gridSize - 1 - i) + 1);
+  }
+  if (isComplete(diag1)) {
+    lines.push({
+      type: 'diag',
+      index: 0,
+      cellIds: diag1.map((pos) => byPosition.get(pos).id),
+    });
+  }
+  if (isComplete(diag2)) {
+    lines.push({
+      type: 'diag',
+      index: 1,
+      cellIds: diag2.map((pos) => byPosition.get(pos).id),
+    });
+  }
+
+  return lines;
+}
+
+function lineKey(line) {
+  return `${line.type}:${line.index}`;
+}
+
 function presentSnapshot(row, { includeState = false } = {}) {
   const state = JSON.parse(row.state_json);
   const cellCount = Array.isArray(state.cells) ? state.cells.length : 0;
@@ -176,14 +245,16 @@ class GameService {
 
   getPublicState() {
     const game = this.getGame();
+    const cells = this.listCells();
     return {
       title: game.title,
       version: game.version,
       gridSize: game.gridSize,
       status: game.status,
       snapshotId: game.currentSnapshotId,
-      cells: this.listCells(),
+      cells,
       participants: this.listParticipants(),
+      completedLines: detectCompletedLines(cells, game.gridSize),
     };
   }
 
@@ -412,6 +483,7 @@ class GameService {
       throw new AppError(400, 'L’état du cochage est invalide.', 'validation_error');
     }
 
+    let newLines = [];
     const set = this.db.transaction(() => {
       this.assertActive();
       const participant = this.db.prepare('SELECT id FROM participants WHERE id = ?').get(participantId);
@@ -430,6 +502,10 @@ class GameService {
         return { marked, changed: false, version: this.getGame().version };
       }
 
+      const game = this.getGame();
+      const linesBefore = detectCompletedLines(this.listCells(), game.gridSize);
+      const beforeKeys = new Set(linesBefore.map(lineKey));
+
       if (marked) {
         this.db.prepare('INSERT INTO marks (participant_id, cell_id) VALUES (?, ?)')
           .run(participantId, cellId);
@@ -438,6 +514,9 @@ class GameService {
           .run(participantId, cellId);
       }
       this.touch();
+
+      const linesAfter = detectCompletedLines(this.listCells(), game.gridSize);
+      newLines = linesAfter.filter((line) => !beforeKeys.has(lineKey(line)));
       return { marked, changed: true, version: this.getGame().version };
     });
 
@@ -449,6 +528,13 @@ class GameService {
         cellId,
         marked: result.marked,
       });
+      if (newLines.length > 0) {
+        this.emit({
+          type: 'line-completed',
+          participantId,
+          lines: newLines,
+        });
+      }
     }
     return result;
   }
@@ -574,4 +660,4 @@ class GameService {
   }
 }
 
-module.exports = { GameService, normalizeText };
+module.exports = { GameService, normalizeText, detectCompletedLines };
